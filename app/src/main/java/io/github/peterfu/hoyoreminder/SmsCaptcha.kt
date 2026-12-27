@@ -45,7 +45,7 @@ class SmsCaptcha(private val activity:MainActivity){
 const c=JSON.parse(atob('$cfg')),sid=atob('$sid'),send=x=>SmsResult.postMessage(typeof x==='string'?x:JSON.stringify(x));
 function ready(o){o.appendTo('#captcha');o.onSuccess(()=>send(o.getValidate()));o.onClose(()=>send('cancel'));o.onError(()=>send({event:'error'}));o.onReady(()=>c.challenge?o.verify():o.showCaptcha());}
 if(c.challenge)initGeetest({gt:c.gt,challenge:c.challenge,offline:false,new_captcha:true,product:'popup',https:true},ready);
-else initGeetest4({captchaId:c.gt,riskType:c.risk_type||'slide',product:'popup',lang:'zho',https:true,protocol:'https://',userInfo:JSON.stringify({session_id:sid})},ready);
+else initGeetest4({captchaId:c.gt,riskType:c.risk_type||'slide',product:'popup',lang:'zho',https:true,protocol:'https://',userInfo:JSON.stringify({mmt_key:sid})},ready);
 </script>"""
   w.loadDataWithBaseURL(origin+"/challenge",html,"text/html","UTF-8",null)
   handler.postDelayed({if(dialog===d)finish(null)},180000)

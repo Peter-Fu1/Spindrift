@@ -21,6 +21,7 @@
  const retryReasons={transient:'临时网络失败',server_unavailable:'服务暂不可用',server_throttle:'服务器限流',risk:'需人工处理',auth:'需重新登录',pending:'提交待确认',invalid:'响应不可用',server_rejected:'官方拒绝',legacy_unknown:'历史原因不明'};
  const text=row=>{
   let label=status[row.state]||'尚未查询';const p=row.retry,now=Date.now();
+  if(row.postPending&&row.info?.fresh&&row.info.today===serverDay()&&row.info.isSign===false&&['unconfirmed','not_signed'].includes(row.state))return '今日未签到 · 上次签到结果待确认，已查询今日状态，未重复提交';
   if(row.state==='unknown'&&row.confirmed&&row.confirmed.day!==serverDay())label='今日状态待确认';
   if(row.state==='throttled'){label+=' · '+Math.max(0,Math.ceil(((row.lastAutoAt||0)+60000-now)/1000))+'秒后可检查';return row.check?label+' · 本次检查'+status[row.check.state]:label;}
   if(p&&['cooldown','rate_limited','failed','blocked','login_expired','unconfirmed'].includes(row.state)){
@@ -65,7 +66,7 @@
    const row=rowFor(key),home=row.home,info=row.info,total=info?.total,date=info?.today;
    const valid=/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(date||'');
    const estimate=!!(home&&valid&&home.month===date.slice(0,7)&&Number.isInteger(total)&&total>=0&&total<=home.days&&total<=Number(date.slice(-2))&&!(info.isSign&&total===0));
-   const awards=home?Array.from({length:home.days},(_,i)=>home.awards?.[i]||{}).map((item,i)=>'<div class="reward '+(estimate&&i<total?'estimated':'')+'"><span class="reward-day">第 '+(i+1)+' 档奖励</span>'+(item.icon?'<img alt="" loading="lazy" referrerpolicy="no-referrer" src="'+esc(HoYoPlatform.rewardUrl(a.id,r.game+':'+r.uid+':'+(r.serverId||r.server),i))+'">':'')+'<span>'+esc(item.name||'奖励名称未知')+'</span><b>× '+esc(item.count??'—')+'</b><small>'+(estimate&&i<total?'推算已领取':'领取状态未知')+'</small></div>').join(''):'<p>尚未取得本月官方奖励列表。</p>';
+   const awards=home?Array.from({length:home.days},(_,i)=>home.awards?.[i]||{}).map((item,i)=>'<div class="reward '+(estimate&&i<total?'estimated':'')+'"><span class="reward-day">第 '+(i+1)+' 档奖励</span>'+rewardMarkup(a,r,item,i)+'<span>'+esc(item.name||'奖励名称未知')+'</span><b>× '+esc(item.count??'—')+'</b><small>'+(estimate&&i<total?'推算已领取':'领取状态未知')+'</small></div>').join(''):'<p>尚未取得本月官方奖励列表。</p>';
    return '<details class="checkin-card checkin-history" data-rewards-key="'+esc(key)+'" '+(expandedRewards.get(key)?'open':'')+'><summary>'+esc(a.label||a.id)+' · '+esc(names[r.game])+' · '+esc(r.nickname||r.uid)+' · 本月累计签到 '+(Number.isInteger(total)?total:'—')+' 天 · '+esc(text(row))+' · 奖励明细</summary><p>角色 UID '+esc(r.uid)+' · '+esc(r.server||r.serverId)+' · '+(date?'官方日期 '+esc(date):'尚未查询')+'</p><p class="muted">依据本月累计签到数量推算奖励档位；不是官方自然日签到记录。'+(!estimate?'当前字段不足、跨月或矛盾，不作推算。':'')+'</p><p><label><input type="checkbox" data-auto-checkin="'+esc(key)+'" '+(row.enabled?'checked':'')+'>该角色自动签到</label></p><p>补签：'+esc(({confirmed:'服务端回读已确认',unconfirmed:'结果不确定，禁止自动重扣',submitting:'正在提交',blocked:'需本人验证',failed:'官方拒绝'}[row.resignState]||'尚未操作'))+'</p><div class="reward-grid">'+awards+'</div></details>';
   }).join('')||'<p>请先选择角色；零选择不会发起官方请求。</p>';
  }
@@ -80,7 +81,28 @@
   }
   ledger=value;loaded=true;
  }
+ const ownRoles=()=>roleRows().filter(x=>x.a.id===accountTarget);
+ function syncAccountModes(){
+  if(!$('#accountCheckinDialog').open)return;
+  const rows=ownRoles(),owned=new Set(rows.map(x=>x.key));
+  const count=rows.filter(x=>rowFor(x.key).enabled).length;
+  const locked=!loaded||modePending>0||!rows.length;
+  const all=$('#accountModeAll');
+  all.checked=loaded&&count>0&&count===rows.length;
+  all.indeterminate=loaded&&count>0&&count<rows.length;
+  all.disabled=locked;
+  $('#checkinAccountTargets').querySelectorAll('[data-auto-checkin]').forEach(el=>{
+   const key=el.dataset.autoCheckin;
+   el.disabled=locked||!owned.has(key);
+   if(!modePending)el.checked=loaded&&!!rowFor(key).enabled;
+   el.parentElement.querySelector(".mode-text").textContent=!loaded?'读取中':el.checked?'自动':'手动';
+  });
+  $('#accountModeState').textContent=modePending?'正在保存签到模式…':!loaded?'正在读取本机设置…':'已开启自动签到 '+count+' / '+rows.length+' · 切换即保存';
+  $('#confirmAccountCheckin').disabled=!!modePending||inFlight||!rows.some(x=>checked().has(x.key));
+ }
  function renderAuto(){
+  syncAccountModes();
+
   const rows=roleRows(),enabled=rows.filter(x=>rowFor(x.key).enabled).length;
   const html='<label class="checkin-mode-all"><input type="checkbox" data-auto-checkin-all>全部自动签到</label><p class="muted">当前全部 '+rows.length+' 个角色；新增角色默认手动，与签到查询选择无关。</p>'+orderedAccounts().map(a=>'<fieldset><legend>'+esc(a.label||a.id)+'</legend>'+rows.filter(x=>x.a.id===a.id).map(({r,key})=>'<label class="checkin-mode-row"><input type="checkbox" data-auto-checkin="'+esc(key)+'" '+(rowFor(key).enabled?'checked':'')+'>'+esc(names[r.game])+' · '+esc(r.nickname||'—')+' · '+esc(r.server||r.serverId)+' · '+esc(r.uid)+'</label>').join('')+'</fieldset>').join('');
   for(const id of ['autoCheckinOptions','checkinModeOptions']){
@@ -95,7 +117,8 @@
  }
  function updateMode(keys,enabled){
   const frozen=[...new Set(keys)];if(!frozen.length)return;modePending++;revision++;renderAuto();
-  modeQueue=modeQueue.catch(()=>{}).then(async()=>{revision++;const result=await api('/api/checkin/preferences',{roleKeys:frozen,enabled});applyLedger(result);}).catch(e=>toast('签到模式未保存：'+e.message)).finally(()=>{modePending--;paint();renderAuto();});
+  let failed=false;
+  modeQueue=modeQueue.catch(()=>{}).then(async()=>{revision++;const result=await api('/api/checkin/preferences',{roleKeys:frozen,enabled});applyLedger(result);}).catch(e=>{failed=true;toast('签到模式未保存：'+e.message);}).finally(()=>{modePending--;paint();renderAuto();if(failed&&$('#accountCheckinDialog').open)$('#accountModeState').textContent='未能保存，已恢复之前的设置';});
   return modeQueue;
  }
  function pageTitle(){
@@ -114,6 +137,7 @@
   });
   if(page==='checkin')detail();
   if($('#filterDialog').open||$('#checkinModeDialog').open)renderAuto();
+  syncAccountModes();
   if(accountTarget)$('#checkinAccountResults').innerHTML=resultMarkup(roleRows().filter(x=>x.a.id===accountTarget));
  }
  async function pollBatch(){
@@ -216,23 +240,40 @@
  },openAccount:async id=>{
   accountTarget=id;const a=state.accounts.find(x=>x.id===id);if(!a)return;
   $('#checkinAccountName').textContent=(a.label||'米游社')+' · 通行证 UID '+a.id;
-  $('#checkinAccountTargets').innerHTML=a.roles.map(r=>'<label><input type="checkbox" data-checkin-target="'+esc(roleKey(a,r))+'" checked>'+esc(names[r.game])+' · '+esc(r.uid)+' · '+esc(r.server)+'</label>').join('');
-  $('#accountCheckinDialog').showModal();await read().catch(e=>toast(e.message));
+  $('#checkinAccountTargets').innerHTML=ownRoles().map(({r,key})=>
+   '<div class="mode-role"><label class="mode-target"><input type="checkbox" data-checkin-target="'+esc(key)+'" checked>'+
+   '<span><strong>'+esc(names[r.game])+'</strong><small>'+esc(r.nickname||r.server)+' · '+esc(r.uid)+'</small></span></label>'+
+   '<label class="mode-switch"><input type="checkbox" role="switch" aria-label="'+esc(names[r.game]+' '+r.uid+' 自动签到')+'" data-auto-checkin="'+esc(key)+'" disabled><i aria-hidden="true" class="mode-track"></i><span class="mode-text">读取中</span></label></div>').join('');
+  $('#checkinAccountResults').replaceChildren();
+  $('#accountCheckinDialog').showModal();syncAccountModes();
+  await read().catch(()=>{$('#accountModeState').textContent='读取失败，请关闭后重试';});
  }};
  document.addEventListener('click',e=>{
-  const nav=e.target.closest('[data-page]');if(nav){page=nav.dataset.page;pageTitle();$('#resourcePage').hidden=page!=='resources';$('#checkinPage').hidden=page!=='checkin';document.querySelectorAll('[data-page]').forEach(b=>b.setAttribute('aria-current',b===nav?'page':'false'));discardQuote();if(narrow.matches)setDrawer(false,true);if(page==='checkin'){detail();read().catch(e=>toast(e.message));}return;}
+  const nav=e.target.closest('[data-page]');if(nav?.dataset.page==='wishes'){
+   if(narrow.matches)setDrawer(false,true);
+   window.HoYoPlatform.request('/api/wishes/open',{}).catch(e=>toast(e.message));
+   return;
+  }
+  if(nav){page=nav.dataset.page;pageTitle();$('#resourcePage').hidden=page!=='resources';$('#checkinPage').hidden=page!=='checkin';document.querySelectorAll('[data-page]').forEach(b=>b.setAttribute('aria-current',b===nav?'page':'false'));discardQuote();if(narrow.matches)setDrawer(false,true);if(page==='checkin'){detail();read().catch(e=>toast(e.message));}return;}
   const collapse=e.target.closest('[data-checkin-collapse]');if(collapse){const id=collapse.dataset.checkinCollapse;expandedAccounts.set(id,expandedAccounts.get(id)===false);paint();}
   if(e.target.closest('[data-checkin-clear]'))selectKeys([]);
   const only=e.target.closest('[data-checkin-only]');if(only)selectKeys([only.dataset.checkinOnly]);
  });
+ $('#accountCheckinDialog').addEventListener('close',()=>{accountTarget=null;});
+ $('#accountModeAll').onchange=e=>updateMode(ownRoles().map(x=>x.key),e.target.checked);
+ $('#checkinAccountTargets').addEventListener('change',e=>{if(e.target.matches('[data-checkin-target]'))syncAccountModes();});
  $('#confirmAccountCheckin').onclick=()=>{const own=new Set(roleRows().filter(x=>x.a.id===accountTarget).map(x=>x.key));run([...checked()].filter(x=>own.has(x)),'sign');};
  document.addEventListener('change',async e=>{
   if(e.target.matches('[data-checkin-all]')){changeSelection(e.target.checked?{mode:'all'}:{mode:'subset',roleKeys:[]});return;}
   if(e.target.matches('[data-checkin-select],[data-checkin-owner]')){const chosen=new Set(selectedKeys()),keys=e.target.dataset.checkinSelect?[e.target.dataset.checkinSelect]:roleRows().filter(x=>x.a.id===e.target.dataset.checkinOwner).map(x=>x.key);for(const k of keys)e.target.checked?chosen.add(k):chosen.delete(k);selectKeys([...chosen]);return;}
   if(e.target.matches('[data-auto-checkin-all]')){updateMode(roleRows().map(x=>x.key),e.target.checked);return;}
-  if(e.target.dataset.autoCheckin)updateMode([e.target.dataset.autoCheckin],e.target.checked);
+  if(e.target.dataset.autoCheckin){
+   if(e.target.closest('#accountCheckinDialog')&&!ownRoles().some(x=>x.key===e.target.dataset.autoCheckin))return;
+   updateMode([e.target.dataset.autoCheckin],e.target.checked);
+  }
 
  });
+ window.addEventListener('spindrift-local-portrait',paint);
  window.addEventListener('hoyo-account-update',()=>{discardQuote();loaded=false;read().catch(()=>{});});
  window.addEventListener('pagehide',()=>{discardQuote();clearTimeout(batchTimer);if(activeBatch?.status==='running')api('/api/checkin/batch/cancel',{operationId:activeBatch.operationId}).catch(()=>{});});
  window.addEventListener('hoyo-resume',()=>read().catch(()=>{})); // local ledger only, no official request

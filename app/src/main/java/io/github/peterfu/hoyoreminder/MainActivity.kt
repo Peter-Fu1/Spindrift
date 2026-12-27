@@ -74,6 +74,7 @@ class MainActivity:ComponentActivity() {
   root=FrameLayout(this).apply{setBackgroundColor(0xff1976dc.toInt())};setContentView(root)
   ViewCompat.setOnApplyWindowInsetsListener(root){v,insets->val safe=insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime() or WindowInsetsCompat.Type.displayCutout());v.setPadding(safe.left,safe.top,safe.right,safe.bottom);WindowInsetsCompat.Builder(insets).setInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime() or WindowInsetsCompat.Type.displayCutout(),Insets.NONE).build()}
   try{
+   LocalIcons.initialize(applicationContext)
    val began=System.currentTimeMillis();api=ApiClient(if(BuildConfig.DEBUG)transportFactory?.invoke()?:HttpTransport() else HttpTransport(),RuntimeDiagnostics.value)
    api.diagnostics.event("app_started",stage="startup",source="local")
    smsCaptcha=SmsCaptcha(this)
@@ -127,6 +128,11 @@ class MainActivity:ComponentActivity() {
     val id=request.optString("id");if(!Regex("[0-9]{1,10}").matches(id))return@addWebMessageListener
     if(request.optString("method")=="CANCEL"){pending.remove(id)?.cancel(true);return@addWebMessageListener}
     if(pending.size>=32||pending.containsKey(id)){reply.postMessage(obj("id" to id,"ok" to false,"code" to "REFRESH_IN_PROGRESS","error" to publicMessage("REFRESH_IN_PROGRESS")).toString());return@addWebMessageListener}
+    if(request.optString("path")=="/api/wishes/open" && request.optString("method")=="POST"){
+     val opened=runCatching{startActivity(android.content.Intent(this@MainActivity,WishActivity::class.java))}.isSuccess
+     reply.postMessage(obj("id" to id,"ok" to opened,"result" to obj("opened" to opened),"error" to "无法打开祈愿记录").toString())
+     return@addWebMessageListener
+    }
     if(request.optString("path")=="/api/diagnostics/export"&&request.optString("method")=="POST"){
      val response=try{exportDiagnostics(request.optJSONObject("body")?.optBoolean("latestRefresh")==true);obj("id" to id,"ok" to true,"result" to obj("opened" to true))}catch(e:Exception){val code=(e as? PublicError)?.code?:"SAVE_FAILED";obj("id" to id,"ok" to false,"code" to code,"error" to publicMessage(code),"upstreamRetcode" to (e as? PublicError)?.retcode,"fpResultCode" to (e as? PublicError)?.fpResultCode)}
      reply.postMessage(response.toString());return@addWebMessageListener
@@ -155,6 +161,7 @@ class MainActivity:ComponentActivity() {
         val owner=key.substringBefore("|");val role=key.substringAfter("|").removeSuffix("|CN")
         val awards=book.optJSONObject(key)?.optJSONObject("home")?.optJSONArray("awards")
         if(awards!=null)for(i in 0 until awards.length()){
+         if(LocalIcons.reward(role.substringBefore(":"),awards.optJSONObject(i)?.optString("name").orEmpty()).isNotEmpty())continue
          val source=repository.rewardImage(owner,role,i)?:continue
          val budget=(deadline-System.nanoTime())/1000000
          if(budget<=0)break
@@ -168,7 +175,7 @@ class MainActivity:ComponentActivity() {
        repository.profileImage(owner,null)?.first?.let{sources.add("account" to it)}
        a?.optJSONArray("roles")?.objects()?.forEach{saved->val key=Role.fromSaved(saved).key();repository.profileImage(owner,key)?.first?.let{sources.add(key to it)}}
        val imageDeadline=System.nanoTime()+8_000_000_000L
-       sources.forEach{(key,url)->val budget=(imageDeadline-System.nanoTime())/1_000_000;if(!destroyed&&budget>0)runCatching{images.fetch(owner,key,url,budget)}}
+       sources.forEach{(key,url)->val budget=(imageDeadline-System.nanoTime())/1_000_000;if(!destroyed&&budget>0&&repository.needsRemoteIcon(owner,key))runCatching{images.fetch(owner,key,url,budget)}}
       }
      })}catch(e:Exception){val code=(e as? PublicError)?.code?:"LOCAL_ERROR";obj("id" to id,"ok" to false,"code" to code,"error" to publicMessage(code),"upstreamRetcode" to (e as? PublicError)?.retcode,"fpResultCode" to (e as? PublicError)?.fpResultCode)}
      runOnUiThread{if(!destroyed)runCatching{reply.postMessage(response.toString())}};pending.remove(id);Unit

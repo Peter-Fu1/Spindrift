@@ -3,7 +3,7 @@ android {
  namespace = "io.github.peterfu.hoyoreminder"
  compileSdk = 35
  buildFeatures { buildConfig = true }
- defaultConfig { manifestPlaceholders["appLabel"] = "Spindrift"; applicationId = "io.github.peterfu.hoyoreminder"; minSdk = 28; targetSdk = 35; versionCode = 20; versionName = "1.0.0"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+ defaultConfig { manifestPlaceholders["appLabel"] = "Spindrift"; applicationId = "io.github.peterfu.hoyoreminder"; minSdk = 28; targetSdk = 35; versionCode = 21; versionName = "1.1.0"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
  val revision=providers.environmentVariable("GITHUB_SHA").orNull?.takeIf{Regex("[a-f0-9]{40}").matches(it)}?:"local"
  defaultConfig { buildConfigField("String","SOURCE_REVISION","\"$revision\""); buildConfigField("boolean","DETAILED_DIAGNOSTICS","false") }
  buildTypes {

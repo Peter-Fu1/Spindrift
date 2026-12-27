@@ -123,3 +123,64 @@ header{gap:8px}header h1{margin-right:auto;min-width:0;white-space:nowrap;overfl
 @media(min-width:900px){.cards{grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr))}}
 
 @media(max-width:600px){.card{padding-top:5px;padding-bottom:5px}}
+
+/* Shared light surfaces and local identity marks */
+:root{--brand:#1976dc;--panel-edge:#dfe8f3;--soft-blue:#e9f1fd;--muted-ink:#60758d}
+header{background:var(--brand);box-shadow:0 2px 8px #16396314}
+.card,.checkin-group,.checkin-card{border-color:var(--panel-edge);border-radius:12px;background:#fff;box-shadow:0 2px 5px #17365c06}
+.card{border-left:4px solid var(--accent)}
+#checkinPage h2,.group-heading h2{color:#17283c}
+#checkinPage .muted,.card .muted{color:var(--muted-ink)}
+#pageNav [aria-current="page"]{color:#125cae;background:#dcecff;border-radius:9px}
+#pageNav button[data-page]{font-weight:600}
+.checkin-group-heading,.checkin-role-row{align-items:center}
+.reward{border:1px solid var(--panel-edge);border-radius:10px;background:#f8fbff}
+.reward.estimated{background:#eaf4ff;border-color:#bcd8f6}
+.reward .reward-icon{width:40px;height:40px;object-fit:contain}
+.avatar,.icon-badge,.reward-badge,.reward-symbol{flex:none;background:var(--soft-blue);color:#175ea9}
+.icon-badge,.reward-badge,.reward-symbol{width:32px;height:32px;display:inline-grid;place-items:center;border-radius:50%;font-size:14px;line-height:1;font-weight:700}
+.icon-badge.genshin{background:#fff0d7;color:#915500}
+.icon-badge.starrail{background:#efeaff;color:#5b42a0}
+.icon-badge.zenless{background:#dbf3e9;color:#207755}
+.card-heading .avatar,.card-heading .icon-badge,.checkin-role-row .avatar,.checkin-role-row .icon-badge{height:34px;width:34px;border-radius:50%}
+.reward-symbol,.reward-badge{height:40px;width:40px;border-radius:10px}
+.reward-symbol:after{content:'✦';font-size:22px}
+.reward-symbol.gem:after{content:'✧';color:#6748b9}
+.reward-symbol.coin:after{content:'◉';color:#9d6605}
+.reward-symbol.book:after{content:'▤'}
+.reward-symbol.power:after{content:'ϟ';color:#4671b9}
+#portraitPicker{width:min(470px,94vw);max-height:90vh;padding:16px;overflow:auto}
+#portraitPicker select{font:inherit;background:white;color:#17283c;border:1px solid #c9d7e8;border-radius:9px;padding:10px;min-width:0;max-width:100%}
+#portraitOwner{display:block;width:100%;margin:6px 0 10px}
+.portrait-tools{display:flex;justify-content:space-between;gap:6px}
+#portraitGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(50px,1fr));gap:7px;overflow:auto;max-height:47vh;padding:4px}
+#portraitGrid button{background:#eef4fc;padding:2px;aspect-ratio:1;border-radius:12px}
+#portraitGrid [aria-pressed="true"]{outline:2px solid var(--brand);background:#d5ebff}
+#portraitGrid img{display:block;width:100%;height:auto;aspect-ratio:1;object-fit:contain}
+@media(max-width:420px){#portraitPicker{padding:12px}.checkin-role-row .icon-badge,.checkin-role-row .avatar,.card-heading img.avatar,.card-heading .icon-badge{width:29px;height:29px}}
+
+#accountCheckinDialog{width:min(96vw,490px);max-height:90vh;overflow:auto}
+.account-mode-heading,.mode-role,.mode-target,.mode-switch{display:flex;align-items:center;gap:8px}
+.account-mode-heading,.mode-role{justify-content:space-between}
+.account-mode-heading{background:#edf5ff;color:#155aab;padding:10px;border-radius:10px;flex-wrap:wrap}
+#checkinAccountTargets .mode-role{padding:8px 0;border-bottom:1px solid #dfebf6}
+#checkinAccountTargets label{margin:0;display:flex;min-height:44px;cursor:pointer}
+.mode-target{flex:1;min-width:0;overflow-wrap:anywhere}
+.mode-target small{display:block;color:#60758d;font-size:12px;margin-top:4px}
+.mode-target input,.account-mode-heading input{width:18px;height:18px;flex:none;accent-color:#1976dc}
+#accountCheckinDialog .mode-switch{position:relative;display:inline-flex;align-items:center;justify-content:flex-end;flex:0 0 auto;gap:8px;min-height:44px;white-space:nowrap;font-size:13px;color:#52667e;cursor:pointer}
+#accountCheckinDialog .mode-switch input[type=checkbox]{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;opacity:0;cursor:pointer;z-index:1}
+.mode-switch .mode-track{display:block;position:relative;box-sizing:border-box;flex:0 0 40px;width:40px;min-width:40px;height:24px;border-radius:12px;overflow:hidden;background:#8195ae}
+.mode-switch .mode-track::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;background:#fff;border-radius:50%;box-shadow:0 1px 3px #1c325533}
+.mode-switch input:checked+.mode-track{background:#1976dc}
+.mode-switch input:checked+.mode-track::after{left:auto;right:3px}
+.mode-switch input:checked~.mode-text{color:#1767bc}
+.mode-switch input:disabled~*{opacity:.55}
+.mode-switch input:focus-visible+.mode-track{outline:2px solid #1976dc;outline-offset:2px}
+.mode-switch .mode-text{min-width:2em;text-align:right}
+#accountCheckinDialog .mode-target input,#accountCheckinDialog .account-mode-heading input{width:18px;min-width:18px;height:18px;margin:0;padding:0}
+#accountCheckinDialog .mode-target span{min-width:0;overflow-wrap:anywhere}
+#accountCheckinDialog .account-mode-heading label{margin:0}
+@media(max-width:350px){#accountCheckinDialog{padding:12px}#accountCheckinDialog .mode-switch{gap:5px}.mode-role,.mode-target{gap:5px}}
+#accountModeState{color:#526e88;font-size:13px}
+#confirmAccountCheckin{width:100%;background:#1976dc;color:white}

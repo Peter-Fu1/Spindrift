@@ -18,15 +18,18 @@ class SmsRotationTest {
  private fun find(v:View):WebView?=if(v is WebView)v else if(v is ViewGroup)(0 until v.childCount).firstNotNullOfOrNull{find(v.getChildAt(it))} else null
  private fun js(w:WebView,s:String):Any?{val ins=InstrumentationRegistry.getInstrumentation();val latch=CountDownLatch(1);var value:Any?=null;ins.runOnMainSync{w.evaluateJavascript(s){value=runCatching{JSONTokener(it).nextValue()}.getOrNull();latch.countDown()}};assertTrue(latch.await(10,TimeUnit.SECONDS));return value}
  private fun ready(w:WebView){repeat(100){if(js(w,"document.querySelector('#groups')?.getAttribute('aria-busy')==='false'")==true)return;Thread.sleep(100)};fail("UI readiness deadline")}
- @Test fun successfulExchangeCanFinishAcrossActualActivityRecreationAndPersist(){
+ @Test fun webSmsCanFinishAcrossActualActivityRecreationAndPersist(){
   val ins=InstrumentationRegistry.getInstrumentation();val context=ins.targetContext;val entered=CountDownLatch(1);val release=CountDownLatch(1);var posts=0
   val owner="888802";val others=listOf("888801","888803")
   val wire=object:Transport{override fun execute(method:String,url:String,headers:Map<String,String>,body:JSONObject?,scope:String):WireResponse{
    val data=when{
     url.contains("createLoginCaptcha")->obj("action_type" to "fixture")
-    url.contains("loginByMobileCaptcha")-> {posts++;assertEquals("001234",body!!.getString("captcha"));obj("token" to obj("token" to "fixture-s"),"user_info" to obj("aid" to owner,"mid" to "fixture-mid"))}
-    url.contains("getLToken")->obj("ltoken" to "fixture-l")
-    url.contains("getCookieAccount")-> {entered.countDown();assertTrue(release.await(20,TimeUnit.SECONDS));obj("uid" to owner,"cookie_token" to "fixture-c")}
+    url.endsWith("/web/loginByMobileCaptcha")-> {
+     posts++;assertEquals("001234",body!!.getString("captcha"))
+     entered.countDown();assertTrue(release.await(20,TimeUnit.SECONDS))
+     val fields=ApiClient.AUTH_NAMES.map{"$it="+(if(it in setOf("account_id_v2","ltuid_v2"))owner else "fixture")+"; Domain=.miyoushe.com; Path=/; Secure"}
+     return WireResponse(obj("retcode" to 0,"data" to obj()),mapOf("Set-Cookie" to fields))
+    }
     url.contains("getUserGameRolesByCookie")->obj("list" to JSONArray(listOf(obj("game_biz" to "hk4e_cn","game_uid" to "100000001","region" to "cn_gf01","region_name" to "天空岛","nickname" to "fixture role","level" to 60))))
     url==DeviceFingerprint.ENDPOINT->obj("code" to 200,"device_fp" to "abcdef1234567")
     url.contains("dailyNote")->obj("current_resin" to 100,"max_resin" to 200,"resin_recovery_time" to 48000)
@@ -43,7 +46,7 @@ class SmsRotationTest {
    js(web!!,"document.querySelector('#login').showModal();document.querySelector('#smsTab').click();document.querySelector('#phone').value='13800000000';document.querySelector('#sendSms').click();true")
    repeat(60){if(js(web!!,"document.querySelector('#smsStatus').textContent.includes('已接受')")!=true)Thread.sleep(100)}
    js(web!!,"document.querySelector('#smsCode').value='001234';document.querySelector('#smsLogin').click();true")
-   assertTrue(entered.await(10,TimeUnit.SECONDS));assertEquals("cookie_exchange",sms.status().getString("phase"))
+   assertTrue(entered.await(10,TimeUnit.SECONDS));assertEquals("login_confirm",sms.status().getString("phase"))
    val monitor=ins.addMonitor(MainActivity::class.java.name,null,false);ins.runOnMainSync{activity.recreate()};val recreated=ins.waitForMonitorWithTimeout(monitor,15000) as? MainActivity;ins.removeMonitor(monitor);assertNotNull(recreated);activity=recreated!!
    ins.runOnMainSync{web=find(activity.window.decorView)};ready(web!!);release.countDown()
    var saved=false

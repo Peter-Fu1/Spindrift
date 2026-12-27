@@ -83,6 +83,21 @@ class CheckInService(private val store:AccountPersistence,private val api:ApiCli
   if(confirmedSigned(row,today)&&next in setOf("throttled","rate_limited","cooldown","failed","unconfirmed"))row.put("check",obj("state" to next,"day" to today,"at" to clock()))
   else row.put("state",next)
  }
+ fun persistLogin(account:Account,ui:JSONObject,valid:()->Boolean,existing:Boolean=false)=exclusive{
+  val book=store.loadCheckin()
+  val rows=book.optJSONObject("roles")?:obj()
+  var changed=false
+  for(key in rows.keys().asSequence().filter{it.startsWith(account.id+"|")}){
+   val row=rows.optJSONObject(key)?:continue
+   if(row.optJSONObject("retry")?.optString("kind")!="auth")continue
+   row.remove("retry");row.remove("nextAt")
+   if(row.optString("state")=="login_expired"){row.put("state","unknown");row.remove("code")}
+   changed=true
+  }
+  if(!valid())throw PublicError("CANCELLED")
+  if(changed)book.put("statusRevision",book.optLong("statusRevision")+1)
+  if(existing){if(changed)store.saveCheckin(book)}else store.saveLogin(account,ui,book.takeIf{changed})
+ }
  fun view():JSONObject=run{val v=ledger();val now=clock()
   v.getJSONObject("roles").keys().forEach{k->val row=v.getJSONObject("roles").getJSONObject(k)
    if(row.optJSONObject("info")?.optString("today")!=CheckInProtocol.day(now)&&row.optString("state") in setOf("signed","already_signed","not_signed"))row.put("state","unknown")
@@ -121,7 +136,7 @@ class CheckInService(private val store:AccountPersistence,private val api:ApiCli
    var automatic=if(autoKeys==null)automatic else uiKey in autoKeys
    var op=if(autoKeys==null)op else if(automatic)"sign" else "info"
    val (a,role)=pair;val k=CheckInProtocol.key(a.id,role);val row=rows.optJSONObject(k)?:obj("enabled" to false)
-   if(automatic&&body.has("roleKeys")&&uiKey !in ids)continue
+   if((!automatic||body.has("roleKeys"))&&uiKey !in ids)continue
    if(identities!=null&&identities[uiKey]!=a.secret.toString()||epochs!=null&&!AccountEpoch.unchanged(a.id,epochs)){progress(uiKey,"cancelled");continue}
    CheckInRetry.normalize(row,clock())
    if(automatic&&!row.optBoolean("enabled")){if(autoKeys!=null&&body.optJSONArray("selectedKeys")?.let{v->(0 until v.length()).any{v.optString(it)==uiKey}}==true){automatic=false;op="info"}else{progress(uiKey,"disabled");continue}}
@@ -140,13 +155,19 @@ class CheckInService(private val store:AccountPersistence,private val api:ApiCli
     applyOutcome(row,if(serverWait)"rate_limited" else "throttled",CheckInProtocol.day(clock()))
     row.put("nextAt",maxOf(if(serverWait)policy!!.optLong("until") else 0,last+CheckInRetry.MIN_INTERVAL))
     rows.put(k,row);save(v);progress(uiKey,row.getString("state"))
-    if(audit!=null){auditEvent("checkin_cooldown_evaluated",audit,CheckInRetry.fields(row,clock()).put("role_ref",audit.refs[uiKey]).put("allowed",false));auditEvent("checkin_auto_decision",audit,obj("role_ref" to audit.refs[uiKey],"decision" to row.getString("state"),"phase" to "final_decision","valid" to false).put("confirmed_signed_today",confirmedSigned(row,CheckInProtocol.day(clock()))))};continue
+    if(audit!=null){
+     auditEvent("checkin_sign_decision",audit,obj("role_ref" to audit.refs[uiKey],"decision" to row.getString("state"),"read_allowed" to false,"sign_allowed" to false))
+     auditEvent("checkin_cooldown_evaluated",audit,CheckInRetry.fields(row,clock()).put("role_ref",audit.refs[uiKey]).put("allowed",false));auditEvent("checkin_auto_decision",audit,obj("role_ref" to audit.refs[uiKey],"decision" to row.getString("state"),"phase" to "final_decision","valid" to false).put("confirmed_signed_today",confirmedSigned(row,CheckInProtocol.day(clock()))))};continue
    }
-   if(!automatic&&uiKey !in ids)continue
    rows.put(k,row);progress(uiKey,"querying")
    val roleEpochs=AccountEpoch.snapshot()
+   val pendingBefore=row.optBoolean("postPending")
+   val priorUntil=policy?.optLong("until")?:0L
+   val priorFailures=policy?.optInt("failures")?:0
+   var signAttempt=false
+   var inheritedBlock=false
    var officialDay:String?=null;var lastOperation="initial_status";var failure:Exception?=null;var initialReported=false;var initialSent=false
-   val now=clock();val trace=api.diagnostics.trace(a.id,role.key(),"checkin")
+   val now=clock();val trace=api.diagnostics.trace(a.id,role.key(),audit?.id?:"checkin")
    fun event(name:String,code:Int?=null){api.diagnostics.event(name,role.game,retcode=code,trace=trace,source=if(automatic)"store" else "native_api",stage="response")}
    // Credentials/role may change during network; every mutation/send checks fresh owner and secret.
    fun live():Boolean=AccountEpoch.unchanged(a.id,roleEpochs)&&store.load().firstOrNull{it.id==a.id}?.let{current->current.secret?.toString()==a.secret?.toString()&&current.metadata.getJSONArray("roles").objects().any{Role.fromSaved(it).key()==role.key()}}==true
@@ -155,19 +176,33 @@ class CheckInService(private val store:AccountPersistence,private val api:ApiCli
     if(!valid()||!live()||Thread.currentThread().isInterrupted||automatic&&!ledger().getJSONObject("roles").optJSONObject(k).let{it?.optBoolean("enabled")==true})throw PublicError("CANCELLED")
     if(operation=="sign"&&(officialDay!=CheckInProtocol.day(clock())))throw CheckInError("server_day_mismatch")
     if(operation=="sign"&&automatic&&!CheckInProtocol.hasDayRollover(clock()))throw CheckInError("skipped_before_0001")
-    val phase=if(operation=="info"&&row.optString("state")=="verifying_result")"post_sign_verify" else "initial_status"
+    val phase=if(operation=="sign")"sign" else if(operation=="info"&&row.optString("state")=="verifying_result")"post_sign_verify" else "initial_status"
     val rid=java.util.UUID.randomUUID().toString().replace("-","")
     fun observe(name:String,http:Int?=null,code:Int?=null,sent:Boolean=false){if(audit!=null&&operation in setOf("info","sign")){
-     auditEvent(name,audit,obj("role_ref" to audit.refs[uiKey],"status_request_id" to rid,"source_status_request_id" to row.optString("statusRequestId"),"phase" to phase,"source" to "official","sent" to sent,"http_status" to http,"retcode" to code,"shared_inflight" to false))
+     auditEvent(name,audit,obj("account_ref" to trace.accountRef,"role_ref" to audit.refs[uiKey],"status_request_id" to rid,"source_status_request_id" to row.optString("statusRequestId"),"phase" to phase,"source" to "official","sent" to sent,"http_status" to http,"retcode" to code,"shared_inflight" to false))
     }}
     if(operation=="info"){if(phase=="initial_status")row.put("statusRequestId",rid).put("operationId",audit?.id?:rid) else row.put("verifyRequestId",rid)}
+    var attempted=false
     val response=try{client.call(a,role,operation,"checkin:"+k){
+     if(operation=="sign"){
+      // Persist only at the last local boundary, before any possible network side effect.
+      if(!valid()||!live()||Thread.currentThread().isInterrupted)throw PublicError("CANCELLED")
+      if(officialDay!=CheckInProtocol.day(clock()))throw CheckInError("server_day_mismatch")
+      val intent=row.copyJson().put("postPending",true).put("postedAt",clock()).put("postedDay",officialDay).put("state","signing")
+      val snapshot=v.copyJson()
+      snapshot.getJSONObject("roles").put(k,intent)
+      save(snapshot)
+      for(field in listOf("postPending","postedAt","postedDay","state"))row.put(field,intent.get(field))
+      signAttempt=true
+      observe("checkin_post_intent")
+     }
      if(operation=="info"&&phase=="initial_status")initialSent=true
      if(operation=="info"&&phase=="initial_status"&&automatic){row.put("lastAutoAt",clock());save(v)}
      if(audit!=null&&operation in setOf("info","sign")){val counter=if(operation=="sign")"sign_sends" else if(phase=="initial_status")"initial_sends" else "verify_sends";audit.metrics.put(counter,audit.metrics.optInt(counter)+1)}
-     observe(if(operation=="info")"checkin_info_requested" else "checkin_sign_result",sent=true)
-    }}catch(e:Exception){observe(if(operation=="info")"checkin_info_completed" else "checkin_sign_result",(e as? CheckInHttpFailure)?.status?:(e as? PublicError)?.httpStatus);throw e}
-    observe(if(operation=="info")"checkin_info_completed" else "checkin_sign_result",response.httpStatus,DeviceFingerprint.int(response.json.opt("retcode")))
+     attempted=true
+     observe(if(operation=="info")"checkin_info_requested" else "checkin_post_requested",sent=true)
+    }}catch(e:Exception){observe(if(operation=="info")"checkin_info_completed" else "checkin_sign_result",(e as? CheckInHttpFailure)?.status?:(e as? PublicError)?.httpStatus,sent=attempted);throw e}
+    observe(if(operation=="info")"checkin_info_completed" else "checkin_sign_result",response.httpStatus,DeviceFingerprint.int(response.json.opt("retcode")),sent=attempted)
 
     if(!valid()||!live())throw PublicError("CANCELLED")
     if(response.httpStatus !in 200..299)throw CheckInHttpFailure(response.httpStatus,CheckInRetry.retryAfter(response.headers.entries.firstOrNull{it.key.equals("Retry-After",true)}?.value?.firstOrNull(),clock()),response.headers.keys.any{it.equals("x-rpc-aigis",true)})
@@ -184,25 +219,24 @@ class CheckInService(private val store:AccountPersistence,private val api:ApiCli
    try{
     val info=CheckInProtocol.info(call("info"),role,clock()).put("source","official").put("queriedAt",clock()).put("fresh",true).put("statusRequestId",row.optString("statusRequestId")).put("operationId",row.optString("operationId"));info.put("fresh",info.optString("today")==CheckInProtocol.day(clock()));officialDay=info.getString("today");row.put("info",info).put("state",info.getString("state"));row.remove("code");if(info.optBoolean("fresh")){CheckInRetry.rolloverPending(row,info.getString("today"));recordConfirmed(row,info.getString("today"),info.getString("state")=="already_signed")};if(info.getString("state")=="already_signed")row.put("postPending",false)
     if(audit!=null)auditEvent("checkin_initial_status_result",audit,obj("role_ref" to audit.refs[uiKey],"source_status_request_id" to row.optString("statusRequestId"),"phase" to "initial_status","source" to "official","valid" to true,"server_day_match" to info.optBoolean("fresh"),"is_signed" to info.getBoolean("isSign"),"sent" to initialSent));initialReported=true
-    if(automatic&&info.getString("today")!=CheckInProtocol.day(clock()))throw CheckInError("server_day_mismatch")
+    if((automatic||op=="sign")&&info.getString("today")!=CheckInProtocol.day(clock()))throw CheckInError("server_day_mismatch")
     if(op=="sign"&&info.getString("state")=="already_signed"){event("checkin_skipped_signed")}
     val prior=row.optJSONObject("retry")
-    if(info.getString("state")=="already_signed"||prior?.optString("kind")=="auth"||prior?.optString("kind") in CheckInRetry.soft+setOf("legacy_unknown","invalid","server_rejected")&&prior!!.optLong("until")<=clock()){
+    if(info.getString("state")=="already_signed"&&prior?.optString("kind") !in setOf("auth","risk")||prior?.optString("kind") in CheckInRetry.soft+setOf("legacy_unknown","invalid","server_rejected")&&prior!!.optLong("until")<=clock()){
      val cleared=CheckInRetry.fields(row,clock());if(row.remove("retry")!=null&&audit!=null)auditEvent(if(cleared.optLong("remaining_sec")==0L)"checkin_cooldown_expired" else "checkin_cooldown_cleared",audit,cleared.put("role_ref",audit.refs[uiKey]).put("allowed",true))
     }
-    val blocked=if(automatic)CheckInRetry.gate(row,clock()) else null
+    val posted=row.optString("postedDay").ifBlank{if(row.optLong("postedAt")>0)CheckInProtocol.day(row.getLong("postedAt")) else ""}
+    val blocked=if(op!="sign"||info.getString("state")=="already_signed")null else
+     CheckInRetry.gate(row,clock())?:if(posted>=info.getString("today"))"unconfirmed" else null
     if(audit!=null)auditEvent("checkin_cooldown_evaluated",audit,CheckInRetry.fields(row,clock()).put("role_ref",audit.refs[uiKey]).put("allowed",blocked==null))
     if(automatic&&!CheckInProtocol.hasDayRollover(clock()))throw CheckInError("skipped_before_0001")
-    if(blocked!=null&&info.getString("state")!="already_signed")throw CheckInError(blocked)
+    if(blocked!=null){inheritedBlock=true;throw CheckInError(blocked)}
     if(op=="sign"&&info.getString("state")=="not_signed"){
-     val posted=row.optString("postedDay").ifBlank{if(row.optLong("postedAt")>0)CheckInProtocol.day(row.getLong("postedAt")) else ""}
-     if(posted>=CheckInProtocol.day(clock())||row.optBoolean("postPending")&&posted.isBlank())throw CheckInError("unconfirmed")
-     // Write intent BEFORE the non-idempotent POST; crash/timeout never blindly replays it.
-     row.put("postPending",true).put("postedAt",clock()).put("postedDay",CheckInProtocol.day(clock())).put("state","signing");save(v)
+     if(audit!=null)auditEvent("checkin_sign_decision",audit,obj("role_ref" to trace.roleRef,"decision" to "eligible_to_send","sign_allowed" to true,"read_allowed" to true,"status_request_id" to row.optString("statusRequestId")))
      var accepted=true;var already=false
      try{val result=call("sign");if(CheckInProtocol.risk(result))throw CheckInError("blocked")}
      catch(e:CheckInError){if(e.state!="already_signed")throw e else already=true}
-     catch(e:Exception){if(e is CheckInHttpFailure&&(e.status==429||e.retryAfter>0))throw e;accepted=false}
+     catch(e:Exception){if(!signAttempt||e is CheckInHttpFailure&&(e.status==429||e.retryAfter>0))throw e;accepted=false}
      if(!live()||!valid())continue
      row.put("state","verifying_result");save(v)
      val confirmed=CheckInProtocol.info(call("info"),role,clock()).put("source","official").put("phase","post_sign_verify").put("queriedAt",clock()).put("statusRequestId",row.optString("verifyRequestId")).put("operationId",row.optString("operationId"));confirmed.put("fresh",confirmed.optString("today")==CheckInProtocol.day(clock()));row.put("info",confirmed)
@@ -217,16 +251,19 @@ class CheckInService(private val store:AccountPersistence,private val api:ApiCli
     failure=e
     applyOutcome(row,if(e is CheckInError)e.state else if(e is CheckInHttpFailure&&e.risk)"blocked" else if(e is CheckInHttpFailure&&e.status==429)"rate_limited" else if(e is CheckInHttpFailure&&e.status==401||e is PublicError&&e.code=="AUTH_EXPIRED")"login_expired" else if(e is CheckInHttpFailure&&e.status==403)"blocked" else if(row.optBoolean("postPending"))"unconfirmed" else "failed",CheckInProtocol.day(clock()))
     (e as? CheckInError)?.code?.let{row.put("code",it)}
-    if(e is CheckInError&&e.state in setOf("blocked","login_expired"))row.put("postPending",false)
+    if(signAttempt&&lastOperation=="sign"&&e is CheckInError&&e.state in setOf("blocked","login_expired"))row.put("postPending",false)
     if(row.optString("state")=="blocked")event("checkin_blocked")
    }
    if(!live()||!valid())continue // cancelled/deleted/relogged requests cannot commit late results
    val state=row.optString("state")
    val error=failure
    if(state in setOf("signed","already_signed")){
-    row.remove("retry");val tomorrow=Instant.ofEpochMilli(clock()).atOffset(ZoneOffset.ofHours(8)).toLocalDate().plusDays(1).atStartOfDay().toInstant(ZoneOffset.ofHours(8)).toEpochMilli();row.put("nextAt",tomorrow+180000+(Math.random()*300000).toLong())
+    if(row.optJSONObject("retry")?.optString("kind") !in setOf("auth","risk"))row.remove("retry");val tomorrow=Instant.ofEpochMilli(clock()).atOffset(ZoneOffset.ofHours(8)).toLocalDate().plusDays(1).atStartOfDay().toInstant(ZoneOffset.ofHours(8)).toEpochMilli();row.put("nextAt",tomorrow+180000+(Math.random()*300000).toLong())
+   }else if(inheritedBlock||priorUntil>0&&policy?.optString("kind") in setOf("risk","auth")&&state !in setOf("signed","already_signed")){
+    // An unresolved same-day send is an idempotency guard, not another failed attempt.
+    // lastAutoAt already enforces the minimum read interval.
    }else if(error!=null&&state !in setOf("cooldown","cancelled","skipped_before_0001","server_day_mismatch")){
-    val kind=when{row.optBoolean("postPending")->"pending";state=="blocked"->"risk";state=="login_expired"->"auth";error is CheckInHttpFailure&&(error.status==429||error.retryAfter>0)->"server_throttle";error is CheckInHttpFailure&&error.status in 500..599->"server_unavailable";error is PublicError&&error.code=="REFRESH_COOLDOWN"->"server_throttle";error is PublicError&&error.code=="NETWORK_ERROR"&&error.httpStatus==null->"transient";error is java.io.IOException->"transient";error is CheckInError&&error.code!=null||error is CheckInHttpFailure->"server_rejected";else->"invalid"}
+    val kind=when{state=="blocked"->"risk";state=="login_expired"->"auth";error is CheckInHttpFailure&&(error.status==429||error.retryAfter>0)->"server_throttle";signAttempt&&row.optBoolean("postPending")->"pending";error is CheckInHttpFailure&&error.status in 500..599->"server_unavailable";error is PublicError&&error.code=="REFRESH_COOLDOWN"->"server_throttle";error is PublicError&&error.code=="NETWORK_ERROR"&&error.httpStatus==null->"transient";error is java.io.IOException->"transient";error is CheckInError&&error.code!=null||error is CheckInHttpFailure->"server_rejected";else->"invalid"}
     val (appliedPolicy,applied)=CheckInRetry.apply(row,kind,clock(),row.optString("source"),lastOperation,(error as? CheckInHttpFailure)?.retryAfter?:0)
     (error as? CheckInError)?.code?.let{appliedPolicy.put("retcode",it)};(error as? CheckInHttpFailure)?.let{appliedPolicy.put("httpStatus",it.status)}
     if(error is CheckInHttpFailure&&(error.retryAfter>0||error.status==429)){val until=clock()+maxOf(60000L,if(error.retryAfter>0)error.retryAfter else 3600000L);appliedPolicy.put("serverWaitUntil",until).put("until",maxOf(appliedPolicy.optLong("until"),until));row.put("nextAt",appliedPolicy.getLong("until"));appliedPolicy.put("durationSec",(appliedPolicy.getLong("until")-appliedPolicy.getLong("setAt"))/1000)}
@@ -237,7 +274,18 @@ class CheckInService(private val store:AccountPersistence,private val api:ApiCli
    // Preserve changes to auto switches made by another instance only through the shared gate.
    val alive=targets().map{CheckInProtocol.key(it.first.id,it.second)}.toSet()
    rows.keys().asSequence().toList().filter{it !in alive}.forEach{rows.remove(it)}
-   save(v);event("checkin_state_committed");progress(uiKey,row.optString("state","failed"))
+   save(v);event("checkin_state_committed")
+   if(audit!=null){
+    val details=CheckInRetry.fields(row,clock()).put("account_ref",trace.accountRef).put("role_ref",trace.roleRef)
+     .put("previous_until",priorUntil).put("previous_failures",priorFailures).put("pending_before",pendingBefore)
+     .put("pending_after",row.optBoolean("postPending")).put("status_request_id",row.optString("statusRequestId")).put("sent",signAttempt)
+    auditEvent("checkin_pending_transition",audit,details)
+    if(!signAttempt){
+     val reason=when{inheritedBlock&&state=="unconfirmed"->"pending_unknown";state=="not_signed"&&op=="info"->"query_only";else->state}
+     auditEvent("checkin_sign_decision",audit,details.put("decision",reason).put("sign_allowed",false).put("read_allowed",initialSent))
+    }
+   }
+   progress(uiKey,row.optString("state","failed"))
   };view()
  }
  private val batchLock=Any()
@@ -251,17 +299,26 @@ class CheckInService(private val store:AccountPersistence,private val api:ApiCli
   val all=targets();val known=all.associateBy{UiPreferences.key(it.first.id,it.second)}
   if(ids.size>64||ids.distinct().size!=ids.size||ids.any{it !in known}||body.optString("operation") !in setOf("info","sign"))throw PublicError("RESPONSE_INVALID")
   if(body.optString("operation")=="info"){requestAuto("checkin_status_manual_refresh",java.util.UUID.randomUUID().toString().replace("-",""),ids);if(ids.isEmpty())batch=obj("operationId" to autoJob!!.getString("operationId"),"operation" to "info","status" to "completed","total" to 0,"done" to 0,"roles" to JSONArray());return@synchronized batchView()}
-  val frozen=body.copyJson();val identities=ids.associateWith{k->known.getValue(k).first.secret.toString()}
-  val active=obj("operationId" to java.util.UUID.randomUUID().toString(),"status" to if(ids.isEmpty())"completed" else "running","operation" to body.getString("operation"),"total" to ids.size,"done" to 0,
+  val frozen=body.copyJson();val epochs=AccountEpoch.snapshot();val identities=ids.associateWith{k->known.getValue(k).first.secret.toString()}
+  val oid=java.util.UUID.randomUUID().toString().replace("-","")
+  val metrics=obj("initial_sends" to 0,"sign_sends" to 0,"verify_sends" to 0,"selected_count" to ids.size)
+  val audit=CheckInAudit(oid,"manual",metrics,ids.associateWith{val (a,r)=known.getValue(it);api.diagnostics.trace(a.id,r.key(),oid).roleRef})
+  auditEvent("checkin_operation_started",audit,metrics.copyJson())
+  if(ids.isEmpty())auditEvent("checkin_operation_completed",audit,metrics.copyJson().put("decision","completed"))
+  val active=obj("operationId" to oid,"status" to if(ids.isEmpty())"completed" else "running","operation" to body.getString("operation"),"total" to ids.size,"done" to 0,
    "roles" to JSONArray(ids.map{obj("roleKey" to it,"state" to "queued")}))
   batch=active;batchCancelled=false;api.diagnostics.checkinBatch(ids.size,active.getString("status"))
   fun live():Boolean= !batchCancelled && targets().associateBy{UiPreferences.key(it.first.id,it.second)}.let{current->identities.all{(key,secret)->current.containsKey(key)&&current[key]?.first?.secret.toString()==secret}}
   if(ids.isNotEmpty()){
    if(batchExecutor==null)batchExecutor=java.util.concurrent.Executors.newSingleThreadExecutor()
    batchExecutor!!.submit{
-    try{run(frozen,queued=true,progress={key,state->synchronized(batchLock){active.getJSONArray("roles").objects().first{it.getString("roleKey")==key}.put("state",state);active.put("done",active.getJSONArray("roles").objects().count{it.optString("state") !in setOf("queued","querying")})}},valid={live()})}
+    try{run(frozen,queued=true,audit=audit,identities=identities,epochs=epochs,progress={key,state->synchronized(batchLock){active.getJSONArray("roles").objects().first{it.getString("roleKey")==key}.put("state",state);active.put("done",active.getJSONArray("roles").objects().count{it.optString("state") !in setOf("queued","querying")})}},valid={live()})}
     catch(_:Exception){synchronized(batchLock){active.put("error","operation_failed")}}
-    finally{synchronized(batchLock){active.getJSONArray("roles").objects().filter{it.optString("state") in setOf("queued","querying")}.forEach{it.put("state",if(live())"failed" else "cancelled")};active.put("done",ids.size).put("status",if(!live())"cancelled" else if(active.has("error"))"failed" else "completed");api.diagnostics.checkinBatch(ids.size,active.getString("status"))}}
+    finally{synchronized(batchLock){active.getJSONArray("roles").objects().filter{it.optString("state") in setOf("queued","querying")}.forEach{it.put("state",if(live())"failed" else "cancelled")};active.put("done",ids.size).put("status",if(!live())"cancelled" else if(active.has("error"))"failed" else "completed")
+     val states=active.getJSONArray("roles").objects().map{it.optString("state")}
+     for(state in listOf("signed","already_signed","unconfirmed","failed","not_signed"))metrics.put(state+"_count",states.count{it==state})
+     auditEvent("checkin_operation_completed",audit,metrics.put("decision",active.getString("status")))
+     api.diagnostics.checkinBatch(ids.size,active.getString("status"))}}
    }
   };batchView()
  }
@@ -278,7 +335,7 @@ class CheckInService(private val store:AccountPersistence,private val api:ApiCli
  private val autoRequests=linkedMapOf<String,String>()
  @Volatile private var autoClosed=false
  fun autoView():JSONObject=synchronized(batchLock){val saved=ledger().optJSONObject("autoRun");val current=autoJob;obj("job" to (if(saved!=null&&(current==null||current.optString("status") !in setOf("queued","running")&&saved.optLong("startedAt")>current.optLong("startedAt")))saved else current?.copyJson()),"ledger" to view())}
- private fun auditEvent(name:String,audit:CheckInAudit,fields:JSONObject=obj()) {api.diagnostics.checkinRefresh(name,fields.put("worker_ref",workerReference).put("operation_id",audit.id).put("trigger",audit.trigger).put("business_day",CheckInProtocol.day(clock())).put("after_0001",CheckInProtocol.hasDayRollover(clock())))}
+ private fun auditEvent(name:String,audit:CheckInAudit,fields:JSONObject=obj()) {api.diagnostics.checkinRefresh(name,fields.put("action",when(audit.trigger){"manual"->"manual_sign";"checkin_status_manual_refresh"->"status_refresh";else->"auto_sign"}).put("worker_ref",workerReference).put("operation_id",audit.id).put("trigger",audit.trigger).put("business_day",CheckInProtocol.day(clock())).put("after_0001",CheckInProtocol.hasDayRollover(clock())))}
  // One shared status chain for both pages. Only a real user refresh may start it, and the scope is
  // frozen from that page's current selection: resource refresh = resource filter, check-in detail
  // refresh = check-in selection. Landscape policy: resource refreshes may auto sign inside the
@@ -313,7 +370,7 @@ class CheckInService(private val store:AccountPersistence,private val api:ApiCli
   val identities=scope.associateWith{known.getValue(it).first.secret.toString()};val epochs=AccountEpoch.snapshot()
   val oid=java.util.UUID.randomUUID().toString().replace("-","");val policy=if(queryOnly)"query_only" else "auto_if_enabled_unsigned"
   val metrics=obj("initial_sends" to 0,"verify_sends" to 0,"sign_sends" to 0,"reused" to 0,"selected_count" to selected.size,"enabled_count" to enabledAll.size,"union_count" to scope.size,"query_policy" to policy)
-  val audit=CheckInAudit(oid,trigger,metrics,scope.associateWith{java.util.UUID.randomUUID().toString().replace("-","").take(24)})
+  val audit=CheckInAudit(oid,trigger,metrics,scope.associateWith{val (a,r)=known.getValue(it);api.diagnostics.trace(a.id,r.key(),oid).roleRef})
   auditEvent("checkin_auto_trigger",audit,metrics.copyJson().put("actual_at",clock()));auditEvent("checkin_refresh_requested",audit,metrics.copyJson());auditEvent("checkin_roles_resolved",audit,metrics.copyJson())
   val rows=scope.map{obj("roleKey" to it,"state" to "queued")}
   val active=obj("operationId" to oid,"trigger" to trigger,"queryOnly" to queryOnly,"day" to CheckInProtocol.day(clock()),"startedAt" to clock(),"status" to "queued","total" to tracked.size,"done" to 0,"counts" to obj(),"metrics" to metrics,"roles" to JSONArray(rows.filter{it.optString("roleKey") in tracked}),"allRoles" to JSONArray(rows))
@@ -359,7 +416,7 @@ class CheckInService(private val store:AccountPersistence,private val api:ApiCli
  private val resignScopes=mutableMapOf<String,String>()
  private fun resignLog(name:String,a:Account,r:Role,phase:String="terminal",q:JSONObject?=null,decision:String?=null,code:Int?=null){
   val scope=resignScopes[CheckInProtocol.key(a.id,r)]?:"resign"
-  api.diagnostics.resign(name,api.diagnostics.trace(a.id,r.key(),scope),phase,decision?:q?.optString("decision"),code,q?.optString("schema"),q?.optInt("evidenceMask"))
+  api.diagnostics.resign(name,api.diagnostics.trace(a.id,r.key(),scope),phase,decision?:q?.optString("decision"),code,q?.optString("schema"),q?.optInt("evidenceMask"),q?.optString("reason"),q?.optJSONObject("evidence"))
  }
  private fun qualification(a:Account,r:Role,info:JSONObject):JSONObject {
   val value=ResignRules.parse(resignCall(a,r,"resign_info"),info,CheckInProtocol.day(clock()))
@@ -367,10 +424,9 @@ class CheckInService(private val store:AccountPersistence,private val api:ApiCli
  }
  private fun resignCall(a:Account,r:Role,op:String):JSONObject {
   val stage=if(op=="resign")"resign_post_result" else "resign_info_http"
-  if(op!="info")resignLog(stage,a,r,"application_send")
-  val response=try{client.call(a,r,op,"resign:"+CheckInProtocol.key(a.id,r))}catch(e:Exception){if(op!="info")resignLog(stage,a,r,"network_error",decision="network_error");throw e}
+  val response=try{client.call(a,r,op,"resign:"+CheckInProtocol.key(a.id,r)){if(op!="info")resignLog(stage,a,r,"application_send")}}catch(e:Exception){if(op!="info")resignLog(stage,a,r,"network_error",decision="network_error");throw e}
   val code=response.json.getInt("retcode");if(op!="info")resignLog(stage,a,r,"business_response",decision=if(code==0)null else if(CheckInProtocol.classify(code)=="blocked")"risk_control" else "not_eligible",code=code)
-  api.diagnostics.event(if(op=="resign")"checkin_post_result" else "checkin_info_result",r.game,retcode=code,trace=api.diagnostics.trace(a.id,r.key(),"resign"),stage="response",source="native_api")
+  api.diagnostics.event(if(op=="resign")"checkin_post_result" else "checkin_info_result",r.game,retcode=code,trace=api.diagnostics.trace(a.id,r.key(),resignScopes[CheckInProtocol.key(a.id,r)]?:"resign"),stage="response",source="native_api")
   if(response.headers.keys.any{it.equals("x-rpc-aigis",true)})throw CheckInError("blocked",code)
   if(code!=0)throw CheckInError(CheckInProtocol.classify(code),code)
   val data=response.json.optJSONObject("data")?:throw PublicError("RESPONSE_INVALID")
@@ -378,8 +434,8 @@ class CheckInService(private val store:AccountPersistence,private val api:ApiCli
   return data
  }
  fun prepareResign(body:JSONObject):JSONObject=try{exclusive{
-  api.diagnostics.resign("resign_prepare_requested")
   val (a,r)=resignTarget(body);resignScopes[CheckInProtocol.key(a.id,r)]=java.util.UUID.randomUUID().toString().replace("-","");val originalSecret=a.secret.toString();val book=ledger();val rows=book.getJSONObject("roles");val key=CheckInProtocol.key(a.id,r)
+  resignLog("resign_prepare_requested",a,r,"not_sent")
   val row=rows.optJSONObject(key)?:obj("enabled" to false);rows.put(key,row)
   val info=CheckInProtocol.info(resignCall(a,r,"info"),r,clock());row.put("info",info).put("state",info.getString("state"))
   val qualification=qualification(a,r,info)
@@ -396,11 +452,11 @@ class CheckInService(private val store:AccountPersistence,private val api:ApiCli
  catch(e:PublicError){val decision=when(e.code){"AUTH_EXPIRED"->"login_expired";"NETWORK_ERROR"->"network_error";"CANCELLED"->"cancelled";else->"missing_required_evidence"};api.diagnostics.resign("resign_prepare_result",phase="terminal",decision=decision);obj("eligible" to false,"reason" to decision)}
  fun cancelResign(body:JSONObject):JSONObject=exclusive{resignIntents.remove(body.optString("confirmationId"));obj("ok" to true)}
  fun confirmResign(body:JSONObject):JSONObject=exclusive{
-  api.diagnostics.resign("resign_confirm_attempt")
   if(body.opt("confirmed")!=true)throw PublicError("RESPONSE_INVALID")
   val token=body.optString("confirmationId");val intent=resignIntents.remove(token)?:throw PublicError("RESPONSE_INVALID") // consume once, even on failure
   val (a,r)=resignTarget(body)
   if(a.id!=intent.owner||r.key()!=intent.role.key()||a.secret.toString()!=intent.secret||clock()>intent.expires||CheckInProtocol.day(clock())!=intent.day)throw PublicError("RESPONSE_INVALID")
+  resignLog("resign_confirm_attempt",a,r,"not_sent")
   val book=ledger();val rows=book.getJSONObject("roles");val key=CheckInProtocol.key(a.id,r);val row=rows.optJSONObject(key)?:obj("enabled" to false);rows.put(key,row)
   if(row.optBoolean("resignPending"))throw PublicError("REFRESH_IN_PROGRESS")
   val info=CheckInProtocol.info(resignCall(a,r,"info"),r,clock());val current=qualification(a,r,info)

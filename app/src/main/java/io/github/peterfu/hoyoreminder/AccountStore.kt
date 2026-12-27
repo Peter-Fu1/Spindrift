@@ -19,6 +19,9 @@ interface AccountPersistence {
  fun load():List<Account>
  fun selected():String?
  fun save(account:Account,select:Boolean=false)
+ fun saveLogin(account:Account,ui:JSONObject,checkin:JSONObject?){
+  save(account,true);saveUi(ui);if(checkin!=null)saveCheckin(checkin)
+ }
  fun select(id:String?)
  fun remove(id:String,selected:String?)
  fun installationId():String
@@ -63,6 +66,16 @@ class AccountStore(context:Context,databaseName:String="hoyoreminder.db"):SQLite
   }};return result
  }
  @Synchronized override fun selected():String?=readableDatabase.rawQuery("SELECT value FROM settings WHERE key='selected'",null).use{if(it.moveToFirst())it.getString(0) else null}
+ @Synchronized override fun saveLogin(account:Account,ui:JSONObject,checkin:JSONObject?){
+  val db=writableDatabase
+  db.beginTransaction()
+  try{
+   save(account,true)
+   saveUi(ui)
+   if(checkin!=null)saveCheckin(checkin)
+   db.setTransactionSuccessful()
+  }catch(e:Exception){throw PublicError("SAVE_FAILED")}finally{db.endTransaction()}
+ }
  @Synchronized override fun save(account:Account,select:Boolean) {
   val encrypted=try{vault.encrypt(account.id,account.secret?:throw PublicError("AUTH_EXPIRED"))}catch(e:Exception){throw PublicError("SAVE_FAILED")}
   val db=writableDatabase;db.beginTransaction()

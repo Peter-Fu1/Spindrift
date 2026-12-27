@@ -31,6 +31,7 @@ class Diagnostics(val detailed:Boolean=BuildConfig.DEBUG||BuildConfig.DETAILED_D
    "duration_ms" to durationMs?.coerceAtLeast(0),"stage" to stage?.takeIf{it in setOf("startup","restore","authentication","role_discovery","request","response","parse","persist","verification_policy","navigation","refresh")},
    "source" to source?.takeIf{it in setOf("native_api","webview","local","qr","sms","store")},
    "exception_category" to exceptionCategory?.takeIf{it in setOf("auth_expired","network_error","response_invalid","session_persist_failed","cancelled","upstream_rate_limited","upstream_rejected","local_error")})
+  row.put("business_domain",when{ name.startsWith("notes_")->"notes";name.startsWith("checkin_")->"checkin";name.startsWith("profile_")->"profile";else->null })
   row.put("authentication_phase",authenticationPhase?.takeIf{it in setOf("send","login_confirm","ltoken_exchange","cookie_exchange","role_discovery")}?:JSONObject.NULL)
   row.put("endpoint_kind",endpointKind?.takeIf{it in RequestEndpoints.kinds}?:JSONObject.NULL)
   row.put("request_stage",requestStage?.takeIf{it in setOf("constructed","webview_partial","application_send","transport_delegate","page_response")}?:JSONObject.NULL)
@@ -72,18 +73,19 @@ class Diagnostics(val detailed:Boolean=BuildConfig.DEBUG||BuildConfig.DETAILED_D
  }
  /** Closed, bounded refresh audit. Random operation/role references only. */
  @Synchronized fun checkinRefresh(name:String,fields:JSONObject){
-  require(name in setOf("checkin_refresh_requested","checkin_roles_resolved","checkin_info_requested","checkin_info_completed","checkin_auto_decision","checkin_sign_result","checkin_refresh_completed","checkin_initial_status_result","checkin_cooldown_expired","checkin_cooldown_applied","checkin_cooldown_evaluated","checkin_cooldown_cleared","checkin_auto_trigger","checkin_worker_started","checkin_worker_scheduled"))
+  require(name in setOf("checkin_operation_started","checkin_operation_completed","checkin_sign_decision","checkin_post_intent","checkin_post_requested","checkin_pending_transition","checkin_refresh_requested","checkin_roles_resolved","checkin_info_requested","checkin_info_completed","checkin_auto_decision","checkin_sign_result","checkin_refresh_completed","checkin_initial_status_result","checkin_cooldown_expired","checkin_cooldown_applied","checkin_cooldown_evaluated","checkin_cooldown_cleared","checkin_auto_trigger","checkin_worker_started","checkin_worker_scheduled"))
   val row=obj("event" to name,"sequence" to ++sequence,"timestamp" to System.currentTimeMillis())
   for(k in listOf("operation_id","status_request_id","source_status_request_id","role_ref","worker_ref")){val v=fields.optString(k);if(Regex("[a-f0-9]{24,32}").matches(v))row.put(k,v)}
-  val enums=mapOf("trigger" to setOf("resource_manual_refresh","resource_card_refresh","checkin_status_manual_refresh","scheduled_checkin","day_rollover"),"phase" to setOf("initial_status","post_sign_verify","final_decision","sign"),"source" to setOf("official"),"decision" to setOf("already_signed","sign","query_only","skip_before_0001","server_day_not_ready","server_day_mismatch","unknown","blocked","cooldown","failed","unconfirmed","cancelled","login_expired","completed","rate_limited","throttled"))
+  for(k in listOf("role_ref","account_ref"))if(fields.optString(k) in refs.values)row.put(k,fields.getString(k))
+  val enums=mapOf("action" to setOf("manual_sign","auto_sign","status_refresh"),"trigger" to setOf("manual","resource_manual_refresh","resource_card_refresh","checkin_status_manual_refresh","scheduled_checkin","day_rollover"),"phase" to setOf("initial_status","post_sign_verify","final_decision","sign"),"source" to setOf("official"),"decision" to setOf("pending_unknown","eligible_to_send","not_sent","not_signed","already_signed","sign","query_only","skip_before_0001","server_day_not_ready","server_day_mismatch","unknown","blocked","cooldown","failed","unconfirmed","cancelled","login_expired","completed","rate_limited","throttled"))
   for((k,values) in enums)if(fields.optString(k) in values)row.put(k,fields.getString(k))
-  for(k in listOf("initial_sends","verify_sends","sign_sends","reused","selected_count","enabled_count","union_count","already_signed_count","signed_count","failed_count","skipped_count","duplicate_suppressed","http_status","retcode"))DeviceFingerprint.int(fields.opt(k))?.let{row.put(k,it)}
+  for(k in listOf("not_signed_count","initial_sends","verify_sends","sign_sends","reused","selected_count","enabled_count","union_count","already_signed_count","signed_count","failed_count","skipped_count","duplicate_suppressed","http_status","retcode"))DeviceFingerprint.int(fields.opt(k))?.let{row.put(k,it)}
   for((key,values) in mapOf("query_policy" to setOf("query_only","auto_if_enabled_unsigned"),"worker_noop_reason" to setOf("background_automatic_disabled","legacy_work_cancelled")))if(fields.optString(key) in values)row.put(key,fields.getString(key))
   if(fields.opt("confirmed_signed_today") is Boolean)row.put("confirmed_signed_today",fields.getBoolean("confirmed_signed_today"))
   for((key,values) in mapOf("network_state" to setOf("unknown","available","unavailable"),"cooldown_kind" to setOf("none","min_interval","transient","server_unavailable","server_throttle","risk","auth","pending","invalid","server_rejected","legacy_unknown"),"cooldown_source" to setOf("resource_manual_refresh","resource_card_refresh","checkin_status_manual_refresh","scheduled_checkin","day_rollover","legacy","manual","none")))if(fields.optString(key) in values)row.put(key,fields.getString(key))
-  for(key in listOf("policy_version","cooldown_duration_sec","remaining_sec","failure_count","cooldown_count","blocked_count","unconfirmed_count","throttled_count","rate_limited_count","delay_sec","dropped_events","cooldown_until","scheduled_at","actual_at","next_attempt_at")){val value=fields.opt(key);if(value is Number&&value !is Double&&value !is Float&&value.toLong() in 0..4102444800000L)row.put(key,value.toLong())}
+  for(key in listOf("previous_until","previous_failures","policy_version","cooldown_duration_sec","remaining_sec","failure_count","cooldown_count","blocked_count","unconfirmed_count","throttled_count","rate_limited_count","delay_sec","dropped_events","cooldown_until","scheduled_at","actual_at","next_attempt_at")){val value=fields.opt(key);if(value is Number&&value !is Double&&value !is Float&&value.toLong() in 0..4102444800000L)row.put(key,value.toLong())}
   if(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}").matches(fields.optString("business_day")))row.put("business_day",fields.getString("business_day"))
-  for(k in listOf("after_0001","sent","shared_inflight","server_day_match","valid","ui_published","allowed","inherited","network_available","is_signed"))if(fields.opt(k) is Boolean)row.put(k,fields.getBoolean(k))
+  for(k in listOf("pending_before","pending_after","read_allowed","sign_allowed","after_0001","sent","shared_inflight","server_day_match","valid","ui_published","allowed","inherited","network_available","is_signed"))if(fields.opt(k) is Boolean)row.put(k,fields.getBoolean(k))
   if(rows.size>=2000){rows.removeFirst();dropped++};rows.addLast(row);sink(row.toString())
  }
  @Synchronized fun autoCheckin(trigger:String,count:Int,status:String){
@@ -91,11 +93,14 @@ class Diagnostics(val detailed:Boolean=BuildConfig.DEBUG||BuildConfig.DETAILED_D
   val row=obj("event" to "auto_checkin_completed","sequence" to ++sequence,"timestamp" to System.currentTimeMillis(),"trigger" to trigger,"enabled_count" to count.coerceIn(0,64),"status" to status.takeIf{it in setOf("completed","cancelled","failed")})
   if(rows.size>=2000){rows.removeFirst();dropped++};rows.addLast(row);sink(row.toString())
  }
- @Synchronized fun resign(name:String,trace:DiagnosticTrace?=null,phase:String="not_sent",decision:String?=null,code:Int?=null,schema:String?=null,mask:Int?=null){
+ @Synchronized fun resign(name:String,trace:DiagnosticTrace?=null,phase:String="not_sent",decision:String?=null,code:Int?=null,schema:String?=null,mask:Int?=null,reason:String?=null,evidence:JSONObject?=null){
   require(name in setOf("resign_prepare_requested","resign_info_http","resign_info_parsed","resign_rule_evaluated","resign_prepare_result","resign_confirm_attempt","resign_post_result","resign_readback"))
   val row=obj("event" to name,"sequence" to ++sequence,"timestamp" to System.currentTimeMillis(),"request_stage" to phase.takeIf{it in setOf("not_sent","application_send","business_response","network_error","parsed","terminal")},
    "decision" to decision?.takeIf{it in setOf("ready","known_standard_no_dynamic_price","official_explicit_conflict","quota_exhausted","not_eligible","missing_required_evidence","insufficient_balance","risk_control","network_error","login_expired","previous_result_unconfirmed","confirmed","unconfirmed","cancelled")},
+   "reason_code" to reason?.takeIf{it in setOf("ready","known_standard_no_dynamic_price","official_explicit_conflict","unsupported","server_day_mismatch","sign_today_first","inconsistent_info","no_missed_days","quota_exhausted","insufficient_balance","missing_required_evidence")},
    "business_retcode" to code,"schema" to schema?.takeIf{it in setOf("flat","resign_info")},"field_mask" to mask?.takeIf{it in 0..1023})
+  if(name=="resign_rule_evaluated")for(key in listOf("today_signed","has_eligible_date","balance_sufficient","cost_rule_match","quota_available"))
+   row.put(key,(evidence?.opt(key) as? Boolean)?:"unknown")
   if(trace!=null)row.put("operation_id",trace.refreshId).put("account_ref",trace.accountRef).put("role_ref",trace.roleRef)
   if(rows.size>=2000){rows.removeFirst();dropped++};rows.addLast(row);sink(row.toString())
  }
@@ -111,12 +116,30 @@ class Diagnostics(val detailed:Boolean=BuildConfig.DEBUG||BuildConfig.DETAILED_D
   if(rows.size>=2000){rows.removeFirst();dropped++};rows.addLast(row);sink(row.toString())
  }
  /** Closed SMS lifecycle schema: references are random, never UID/phone/credential hashes. */
- @Synchronized fun login(name:String,id:String,phase:String,trigger:String="none",committed:Boolean=false,generationMatch:Boolean=true){
-  require(name in setOf("login_sms_started","sms_send_accepted","sms_confirm_accepted","ltoken_exchange_accepted","cookie_exchange_accepted","credentials_validated","account_registration_started","account_committed","roles_discovered","login_ui_ack","login_cancel_requested","login_cancel_applied","login_aborted","login_activity_retained"))
+ @Synchronized fun smsRequest(id:String,requestId:String,phase:String,started:Boolean,contract:Boolean,
+   http:Int?=null,code:Int?=null,valid:Boolean?=null,category:String?=null,elapsed:Long=0,issued:Set<String>?=null){
+  require(phase in setOf("send","login_confirm"))
+  val row=obj("event" to if(started)"sms_request_started" else "sms_request_result","sequence" to ++sequence,
+   "timestamp" to System.currentTimeMillis(),"stage" to "authentication","source" to "sms",
+   "operation_id" to ref("sms-operation:"+id),"request_id" to requestId.takeIf{Regex("[a-f0-9]{32}").matches(it)},
+   "business_domain" to "passport","authentication_phase" to phase,"endpoint_kind" to "passport_web_$phase","httpStatus" to http,"http_status" to http,
+   "retcode" to code,"business_retcode" to code,"response_schema_valid" to valid,"duration_ms" to elapsed.coerceAtLeast(0),
+   "credential_input_kind" to if(phase=="login_confirm")"mobile_otp" else null,
+   "header_contract_match" to contract,"failure_stage" to phase.takeIf{category!=null},
+   "exception_category" to category?.takeIf{it in setOf("business","transport","invalid_response","cancelled","expired")})
+  if(issued!=null)row.put("response_presence",obj(
+   "login_token" to ("ltoken_v2" in issued),"session_token" to ("cookie_token_v2" in issued),
+   "owner_id" to ("account_id_v2" in issued),"login_id" to ("ltuid_v2" in issued),
+   "owner_mid" to ("account_mid_v2" in issued),"login_mid" to ("ltmid_v2" in issued)))
+  if(rows.size>=2000){rows.removeFirst();dropped++};rows.addLast(row);sink(row.toString())
+ }
+ @Synchronized fun login(name:String,id:String,phase:String,trigger:String="none",committed:Boolean=false,generationMatch:Boolean=true,code:Int?=null,terminal:Boolean=false,category:String?=null){
+  require(name in setOf("repository_published","login_sms_started","sms_send_accepted","sms_confirm_accepted","ltoken_exchange_accepted","cookie_exchange_accepted","credentials_validated","account_registration_started","account_committed","roles_discovered","login_ui_ack","login_cancel_requested","login_cancel_applied","login_aborted","login_activity_retained"))
   val row=obj("event" to name,"sequence" to ++sequence,"timestamp" to System.currentTimeMillis(),"operation_id" to ref("sms-operation:"+id),
-   "authentication_phase" to phase.takeIf{it in setOf("send","login_confirm","ltoken_exchange","cookie_exchange","credentials_validated","role_discovery","persist","committed","ui_ack")},
+   "authentication_phase" to phase.takeIf{it in setOf("send","login_confirm","web_credentials","credentials_validated","role_discovery","persist","committed","ui_ack")},
    "trigger" to trigger.takeIf{it in setOf("none","user","back","navigation","activity_recreate","timeout","replaced_session","callback_error","logout","expired","bridge_timeout")},
-   "generation_match" to generationMatch,"store_committed" to committed,"cancellation_owner" to "sms_transaction","thread_stage" to if(Thread.currentThread().name=="main")"ui" else "worker")
+   "business_domain" to "passport","business_retcode" to code,"upstream_retcode" to code,"already_terminal" to terminal,"exception_category" to category?.takeIf{it in setOf("business","transport","invalid_response","cancelled","storage","expired")},"generation_match" to generationMatch,"store_committed" to committed,"cancellation_owner" to "sms_transaction","thread_stage" to if(Thread.currentThread().name=="main")"ui" else "worker")
+  if(name=="login_aborted")row.put("failed_stage",row.opt("authentication_phase"))
   if(rows.size>=2000){rows.removeFirst();dropped++};rows.addLast(row);sink(row.toString())
  }
  @Synchronized fun avatar(name:String,owner:String,role:String="account",kind:String="passport",result:String="unknown",http:Int?=null,mime:String?=null,bytes:Int?=null,duration:Long?=null,retcode:Int?=null,reason:String?=null,resolver:String?=null,present:Boolean?=null){

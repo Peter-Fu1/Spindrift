@@ -30,7 +30,11 @@ object ResignRules {
    else->"ready"
   }
   val decision=when(reason){"ready","known_standard_no_dynamic_price"->reason;"sign_today_first","no_missed_days","inconsistent_info","unsupported"->"not_eligible";"server_day_mismatch"->"missing_required_evidence";else->reason}
-  return obj("eligible" to (reason in setOf("ready","known_standard_no_dynamic_price")),"currency" to "miyou_coin","currencyVerified" to true,"costSource" to "cn_standard","cost" to COST,
+  val evidence=obj("today_signed" to if(info.optString("today")==today&&(!present("signed")||data.opt("signed") is Boolean))info.optBoolean("isSign")&&(!present("signed")||data.optBoolean("signed")) else null,
+   "has_eligible_date" to missed?.let{it>0},"balance_sufficient" to balance?.let{it>=COST},
+   "cost_rule_match" to when{reason=="official_explicit_conflict"->false;prices.any{it==COST}&&reason!="missing_required_evidence"->true;else->null},
+   "quota_available" to if(daily!=null&&monthly!=null&&dailyLimit!=null&&monthLimit!=null)daily<minOf(dailyLimit,1)&&monthly<minOf(monthLimit,3) else null)
+  return obj("evidence" to evidence,"eligible" to (reason in setOf("ready","known_standard_no_dynamic_price")),"currency" to "miyou_coin","currencyVerified" to true,"costSource" to "cn_standard","cost" to COST,
    "reason" to reason,"decision" to decision,"balance" to balance,"daily" to daily,"monthly" to monthly,"missed" to missed,"rule" to "cn_standard_live_qualification","schema" to schema,"evidenceMask" to mask)
  }
 }

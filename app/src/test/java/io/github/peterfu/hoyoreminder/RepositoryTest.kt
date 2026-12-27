@@ -89,4 +89,18 @@ class RepositoryTest {
   try{val id=repo.dispatch("/api/auth/qr/start","POST",JSONObject()).getString("sessionId");repo.dispatch("/api/auth/qr/"+id,"GET",JSONObject());val result=awaitDone(repo);assertEquals(3,wire.notes);val games=result.getJSONArray("accounts").getJSONObject(0).getJSONArray("games").objects();assertEquals(2,games.count{it.getString("status")=="ok"});assertEquals("account_risk",games.first{it.getString("id")=="starrail"}.getString("status"))}finally{repo.close()}
  }
 
+
+ @Test fun expiredNotesDoNotResolveEmptyChallenges(){
+  val wire=FixtureTransport()
+  wire.bindings=JSONArray(listOf(obj("game_biz" to "hk4e_cn","game_uid" to "100000001","region" to "cn_gf01"),obj("game_biz" to "hkrpg_cn","game_uid" to "100000001","region" to "prod_gf_cn"),obj("game_biz" to "nap_cn","game_uid" to "10000001","region" to "prod_gf_cn")))
+  wire.codes.putAll(mapOf("genshin" to 10001,"starrail" to 10001,"zenless" to -100))
+  val store=MemoryStore();val api=ApiClient(wire);val repo=Repository(store,api,{"fixture"})
+  try{
+   val id=repo.dispatch("/api/auth/qr/start","POST",JSONObject()).getString("sessionId")
+   repo.dispatch("/api/auth/qr/"+id,"GET",JSONObject());awaitDone(repo)
+   assertEquals(3,wire.notes);assertEquals("expired",store.accounts.getValue("111").metadata.getString("auth"))
+   assertFalse(api.diagnostics.jsonLines().contains("client_entry_unconfigured"))
+   assertFalse(api.diagnostics.jsonLines().contains("verification_route_resolution_started"))
+  }finally{repo.close()}
+ }
 }

@@ -24,3 +24,9 @@ The public publication gate stays closed while referenced Moonward and Snap.Huta
 Moonward was consulted for CN daily notes, Passport SMS request fields and record-page entry compatibility. Its MIT license lists Copyright (c) 2023 Scighost and Copyright (c) 2026 TurmoilZoom. [Moonward license at 63f5a4e](https://github.com/TurmoilZoom/Moonward/blob/63f5a4e64412aa301860f31e8e34ea4f390794cd/LICENSE)
 
 Snap.Hutao.Remastered was reviewed as a development reference. Its MIT license lists Copyright (c) 2022-2025 DGP Studio and Copyright (c) 2026 Snap.HutaoRemasteringProject. Source reuse remains to be confirmed. [Snap.Hutao.Remastered license at 81af90d](https://github.com/SnapHutaoRemasteringProject/Snap.Hutao.Remastered/blob/81af90da8647b38b1d82ad2926fe4539af946e20/LICENSE)
+
+## Wish records and bundled artwork
+
+The archive implementation follows [UIGF](https://uigf.org/zh/standards/UIGF.html). The bundled Simplified Chinese name mapping uses the [UIGF dictionary](https://uigf.org/zh/api.html) with item metadata from [genshin-db](https://github.com/theBowja/genshin-db). The offline banner schedule is derived from [Paimon.moe](https://github.com/MadeBaruna/paimon-moe/blob/main/src/data/banners.js).
+
+Genshin Impact, Honkai: Star Rail and Zenless Zone Zero artwork remains the property of its respective owners. Bundled thumbnails use public game images, [miao-plugin](https://github.com/yoimiya-kokomi/miao-plugin), [Paimon.moe](https://github.com/MadeBaruna/paimon-moe), [StarRailRes](https://github.com/Mar-7th/StarRailRes) and [Genshin Optimizer](https://github.com/frzyc/genshin-optimizer). [EnkaNetwork](https://github.com/EnkaNetwork/API-docs) supplies avatar identifiers. No game artwork is offered under the Spindrift MIT license.

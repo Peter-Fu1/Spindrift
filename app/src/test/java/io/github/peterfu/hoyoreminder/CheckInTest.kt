@@ -106,4 +106,124 @@ class CheckInTest{
   };assertEquals(0,calls)
  }
 
+
+ @Test fun inheritedPendingNeverRenewsOnManualReadback(){
+  val s=Store();val k=CheckInProtocol.key("222",role(s.a[1]))
+  val row=obj("postPending" to true,"postedDay" to "2026-12-08","state" to "unconfirmed")
+  val old=1796728374470L
+  CheckInRetry.apply(row,"pending",old-900000,"resource_manual_refresh","sign").first.put("failures",3)
+  s.book=obj("roles" to obj(k to row))
+  var reads=0
+  val wire=object:Transport{override fun execute(method:String,url:String,headers:Map<String,String>,body:JSONObject?,scope:String):WireResponse{
+   assertEquals("GET",method);reads++
+   return WireResponse(obj("retcode" to 0,"data" to obj("today" to "2026-12-08","is_sign" to false,"total_sign_day" to 4)))
+  }}
+  for(time in listOf(1796732694598L-900000,1796732694598L-886000)){
+   CheckInService(s,ApiClient(wire),{time}).run(request(s,"222"))
+   val saved=s.book.getJSONObject("roles").getJSONObject(k)
+   assertTrue(saved.getBoolean("postPending"));assertEquals(old,saved.getJSONObject("retry").getLong("until"))
+   assertEquals(3,saved.getJSONObject("retry").getInt("failures"))
+  }
+  assertEquals(2,reads)
+ }
+
+ @Test fun fourAccountsEightRolesSevenSignedThenSingleRailQueryAndDoubleManual(){
+  val s=Store();s.a.add(fpAccount("444",false,"defabcdef1234"))
+  val keys=s.a.flatMap{a->a.metadata.getJSONArray("roles").objects().map{UiPreferences.key(a.id,Role.fromSaved(it))}}
+  val target=keys.single{it.startsWith("111|starrail:")}
+  var posts=0;var reads=0
+  val wire=object:Transport{override fun execute(method:String,url:String,headers:Map<String,String>,body:JSONObject?,scope:String):WireResponse{
+   if(method=="POST"){assertTrue(scope.contains(target));posts++;return WireResponse(obj("retcode" to 0,"data" to obj()))}
+   if(url.contains("/info?"))reads++
+   return WireResponse(obj("retcode" to 0,"data" to obj("today" to "2026-12-08","is_sign" to (!scope.contains(target)||posts>0),"total_sign_day" to 5)))
+  }}
+  val api=ApiClient(wire);val svc=CheckInService(s,api,{1796731794598L})
+  fun batch(keys:List<String>,action:String){
+   svc.startBatch(obj("operation" to action,"roleKeys" to JSONArray(keys)))
+   repeat(400){
+    val job=svc.batchView().getJSONObject("job")
+    if(job.optString("status")=="completed")return
+    Thread.sleep(5)
+   };fail("batch timeout")
+  }
+  try{
+   svc.configure(obj("roleKeys" to JSONArray(keys),"enabled" to true))
+   batch(keys,"info");assertEquals(8,reads);assertEquals(0,posts)
+   val rows=svc.view().getJSONObject("roles")
+   assertEquals(7,rows.keys().asSequence().count{rows.getJSONObject(it).optString("state")=="already_signed"})
+   assertEquals("not_signed",rows.getJSONObject(target+"|CN").getString("state"))
+   batch(listOf(target),"info");assertEquals(9,reads);assertEquals(0,posts)
+   repeat(2){batch(listOf(target),"sign")}
+   assertEquals(1,posts);assertEquals(12,reads)
+   val events=api.diagnostics.snapshot().getJSONArray("events").objects()
+   val ends=events.filter{it.optString("event")=="checkin_operation_completed"}
+   assertEquals(listOf(1,0),ends.map{it.getInt("sign_sends")})
+   assertEquals(listOf(1,0),ends.map{it.getInt("verify_sends")})
+   assertEquals(listOf(1,0),ends.map{it.getInt("signed_count")})
+   assertEquals(1,events.count{it.optString("event")=="checkin_post_requested"})
+  }finally{svc.closeBatch()}
+ }
+ @Test fun failureBeforeSendCreatesNoIntentAndAllowsOneLaterPost(){
+  val s=Store();var failBefore=true;var posts=0
+  val wire=object:Transport{
+   override fun executeCheckin(method:String,url:String,headers:Map<String,String>,body:JSONObject?,scope:String,beforeSend:()->Unit):WireResponse{
+    if(method=="POST"&&failBefore)throw java.io.IOException()
+    beforeSend();return execute(method,url,headers,body,scope)
+   }
+   override fun execute(method:String,url:String,headers:Map<String,String>,body:JSONObject?,scope:String):WireResponse{
+    if(method=="POST")posts++
+    return WireResponse(obj("retcode" to 0,"data" to obj("today" to "2026-10-24","is_sign" to (posts>0),"total_sign_day" to 5)))
+   }
+  }
+  var time=now
+  val svc=CheckInService(s,ApiClient(wire),{time})
+  val k=CheckInProtocol.key("222",role(s.a[1]))
+  val row=svc.run(request(s,"222")).getJSONObject("roles").getJSONObject(k)
+  assertFalse(row.has("postedDay"));assertFalse(row.optBoolean("postPending"));assertEquals(0,posts)
+  time+=301000;failBefore=false
+  assertEquals("signed",svc.run(request(s,"222")).getJSONObject("roles").getJSONObject(k).getString("state"))
+  assertEquals(1,posts)
+ }
+ @Test fun loginOnlyClearsMatchingAuth(){
+  val s=Store();val rows=obj()
+  for(a in s.a)for(r in a.metadata.getJSONArray("roles").objects().map{Role.fromSaved(it)}){
+   val row=obj("postPending" to true,"postedDay" to "2026-10-24")
+   CheckInRetry.apply(row,when(r.game){Game.GENSHIN->"auth";Game.STARRAIL->"risk";else->"server_throttle"},now,"manual","sign")
+   rows.put(CheckInProtocol.key(a.id,r),row)
+  }
+  s.book=obj("roles" to rows)
+  val svc=CheckInService(s,ApiClient(FixtureTransport()),{now})
+  svc.persistLogin(s.a.first(),obj(),{true})
+  for(k in rows.keys()){
+   val saved=s.book.getJSONObject("roles").getJSONObject(k)
+   assertTrue(saved.getBoolean("postPending"))
+   if(k.startsWith("111|genshin:"))assertFalse(saved.has("retry"))else assertEquals(rows.getJSONObject(k).toString(),saved.toString())
+  }
+ }
+
+ @Test fun threeExpiredAndFiveVerified(){
+  val s=Store();s.a.add(fpAccount("444",false,"defabcdef1234"))
+  val keys=s.a.flatMap{a->a.metadata.getJSONArray("roles").objects().map{UiPreferences.key(a.id,Role.fromSaved(it))}}
+  val posts=mutableSetOf<String>();var reads=0
+  val wire=object:Transport{override fun execute(method:String,url:String,headers:Map<String,String>,body:JSONObject?,scope:String):WireResponse{
+   if(method=="POST"){assertFalse(scope.contains("111|"));assertTrue(posts.add(scope))}
+   if(url.contains("/info?"))reads++
+   if(scope.contains("111|"))return WireResponse(obj("retcode" to -100))
+   return WireResponse(obj("retcode" to 0,"data" to obj("today" to "2026-10-24","is_sign" to (scope in posts),"total_sign_day" to 5)))
+  }}
+  val svc=CheckInService(s,ApiClient(wire),{now})
+  val rows=svc.run(obj("operation" to "sign","roleKeys" to JSONArray(keys))).getJSONObject("roles")
+  assertEquals(13,reads);assertEquals(5,posts.size)
+  for(k in rows.keys())assertEquals(if(k.startsWith("111|"))"login_expired" else "signed",rows.getJSONObject(k).getString("state"))
+ }
+ @Test fun resignReasonsAreExplicitAndClosed(){
+  val q=obj("resign_cnt_daily" to 0,"resign_cnt_monthly" to 0,"sign_cnt_missed" to 2,"signed" to true)
+  val info=obj("today" to "2026-12-08","isSign" to true,"total" to 5)
+  fun reason(input:JSONObject)=ResignRules.parse(input,info,"2026-12-08").getString("reason")
+  assertEquals("no_missed_days",reason(q.copyJson().put("sign_cnt_missed",0)))
+  assertEquals("sign_today_first",reason(q.copyJson().put("signed",false)))
+  assertEquals("missing_required_evidence",reason(q.copyJson().put("resign_cnt_daily",true)))
+  assertEquals("missing_required_evidence",reason(q.copyJson().apply{remove("resign_cnt_monthly")}))
+  assertEquals("known_standard_no_dynamic_price",reason(q))
+ }
 }

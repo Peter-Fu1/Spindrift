@@ -69,11 +69,27 @@ function persistPreferences(){
  return prefsQueue;
 }
 function modeText(){return preferences.mode==='local'?'本地估算刷新 · 计时器':'联网刷新 · 米游社服务器';}
+const portraitCatalog={"genshin": {"10000121": "爱诺", "10000148": "阿罗夏", "10000021": "安柏", "10000014": "芭芭拉", "10000024": "北斗", "10000032": "班尼特", "10000072": "坎蒂丝", "10000088": "夏洛蒂", "10000090": "夏沃蕾", "10000036": "重云", "10000067": "柯莱", "10000115": "塔利雅", "10000039": "迪奥娜", "10000068": "多莉", "10000076": "珐露珊", "10000031": "菲谢尔", "10000085": "菲米尼", "10000092": "嘉明", "10000055": "五郎", "10000110": "伊安珊", "10000113": "伊法", "10000127": "叶洛亚", "10000124": "雅珂达", "10000100": "卡齐娜", "10000015": "凯亚", "10000081": "卡维", "10000061": "绮良良", "10000056": "九条裟罗", "10000065": "久岐忍", "10000108": "蓝砚", "10000074": "莱依拉", "10000006": "丽莎", "10000083": "琳妮特", "10000080": "米卡", "10000027": "凝光", "10000034": "诺艾尔", "10000105": "欧洛伦", "10000132": "布伦妮", "10000020": "雷泽", "10000045": "罗莎莉亚", "10000053": "早柚", "10000097": "赛索斯", "10000059": "鹿野院平藏", "10000043": "砂糖", "10000050": "托马", "10000137": "瓦列里", "10000023": "香菱", "10000025": "行秋", "10000044": "辛焱", "10000048": "烟绯", "10000077": "瑶瑶", "10000064": "云堇", "10000038": "阿贝多", "10000078": "艾尔海森", "10000062": "埃洛伊", "10000149": "安娜丝塔夏", "10000057": "荒泷一斗", "10000096": "阿蕾奇诺", "10000082": "白术", "10000104": "恰斯卡", "10000094": "千织", "10000107": "茜特菈莉", "10000098": "克洛琳德", "10000125": "哥伦比娅", "10000071": "赛诺", "10000147": "达妮卡", "10000079": "迪希雅", "10000016": "迪卢克", "10000123": "杜林", "10000099": "艾梅莉埃", "10000112": "爱可菲", "10000051": "优菈", "10000120": "菲林斯", "10000089": "芙宁娜", "10000037": "甘雨", "10000046": "胡桃", "10000116": "伊涅芙", "10000003": "琴", "10000047": "枫原万叶", "10000002": "神里绫华", "10000066": "神里绫人", "10000042": "刻晴", "10000101": "基尼奇", "10000029": "可莉", "10000119": "菈乌玛", "10000130": "莉奈娅", "10000129": "洛恩", "10000084": "林尼", "10000106": "玛薇卡", "10000136": "米提亚", "10000041": "莫娜", "10000102": "玛拉妮", "10000073": "纳西妲", "10000091": "娜维娅", "10000122": "奈芙尔", "10000087": "那维莱特", "10000131": "尼可", "10000070": "妮露", "10000150": "奥黛塔", "10000035": "七七", "10000052": "雷电将军", "10000133": "桑多涅", "10000054": "珊瑚宫心海", "10000063": "申鹤", "10000095": "希格雯", "10000114": "丝柯克", "10000033": "达达利亚", "10000069": "提纳里", "10000111": "瓦雷莎", "10000128": "法尔伽", "10000022": "温迪", "10000143": "薇斯纳", "10000140": "沃雅妮莎", "10000075": "流浪者", "10000086": "莱欧斯利", "10000093": "闲云", "10000026": "魈", "10000103": "希诺宁", "10000058": "八重神子", "10000060": "夜兰", "10000049": "宵宫", "10000109": "梦见月瑞希", "10000030": "钟离", "10000126": "兹白", "10000005": "空", "10000007": "荧"}, "starrail": {"hsr1001": "三月七", "hsr1002": "丹恒", "hsr1003": "姬子", "hsr1004": "瓦尔特", "hsr1005": "卡芙卡", "hsr1006": "银狼", "hsr1008": "阿兰", "hsr1009": "艾丝妲", "hsr1013": "黑塔", "hsr1014": "Saber", "hsr1015": "Archer", "hsr1101": "布洛妮娅", "hsr1102": "希儿", "hsr1103": "希露瓦", "hsr1104": "杰帕德", "hsr1105": "娜塔莎", "hsr1106": "佩拉", "hsr1107": "克拉拉", "hsr1108": "桑博", "hsr1109": "虎克", "hsr1110": "玲可", "hsr1111": "卢卡", "hsr1112": "托帕&账账", "hsr1201": "青雀", "hsr1202": "停云", "hsr1203": "罗刹", "hsr1204": "景元", "hsr1205": "刃", "hsr1206": "素裳", "hsr1207": "驭空", "hsr1208": "符玄", "hsr1209": "彦卿", "hsr1210": "桂乃芬", "hsr1211": "白露", "hsr1212": "镜流", "hsr1213": "丹恒•饮月", "hsr1214": "雪衣", "hsr1215": "寒鸦", "hsr1217": "藿藿", "hsr1218": "椒丘", "hsr1220": "飞霄", "hsr1221": "云璃", "hsr1222": "灵砂", "hsr1223": "貊泽", "hsr1224": "三月七", "hsr1225": "忘归人", "hsr1301": "加拉赫", "hsr1302": "银枝", "hsr1303": "阮•梅", "hsr1304": "砂金", "hsr1305": "真理医生", "hsr1306": "花火", "hsr1307": "黑天鹅", "hsr1308": "黄泉", "hsr1309": "知更鸟", "hsr1310": "流萤", "hsr1312": "米沙", "hsr1313": "星期日", "hsr1314": "翡翠", "hsr1315": "波提欧", "hsr1317": "乱破", "hsr1321": "大丽花", "hsr1401": "大黑塔", "hsr1402": "阿格莱雅", "hsr1403": "缇宝", "hsr1404": "万敌", "hsr1405": "那刻夏", "hsr1406": "赛飞儿", "hsr1407": "遐蝶", "hsr1408": "白厄", "hsr1409": "风堇", "hsr1410": "海瑟音", "hsr1412": "刻律德菈", "hsr1413": "长夜月", "hsr1414": "丹恒•腾荒", "hsr1415": "昔涟", "hsr1501": "火花", "hsr1502": "爻光", "hsr1503": "真珠", "hsr1504": "不死途", "hsr1505": "绯英", "hsr1506": "银狼LV.999", "hsr1507": "千冶•刃", "hsr1508": "远坂凛", "hsr1509": "吉尔伽美什", "hsr1510": "姬子•启行", "hsr1511": "星神★阿哈", "hsr1512": "知更鸟•晴歌", "hsr1513": "砂金•戏浪", "hsr1514": "艾莲", "hsr1515": "耀嘉音", "hsr8001": "{NICKNAME}", "hsr8002": "{NICKNAME}", "hsr8003": "{NICKNAME}", "hsr8004": "{NICKNAME}", "hsr8005": "{NICKNAME}", "hsr8006": "{NICKNAME}", "hsr8007": "{NICKNAME}", "hsr8008": "{NICKNAME}", "hsr8009": "{NICKNAME}", "hsr8010": "{NICKNAME}"}, "zenless": {"zzz1011": "代理人 1011", "zzz1021": "代理人 1021", "zzz1031": "代理人 1031", "zzz1041": "代理人 1041", "zzz1051": "代理人 1051", "zzz1061": "代理人 1061", "zzz1071": "代理人 1071", "zzz1081": "代理人 1081", "zzz1091": "代理人 1091", "zzz1101": "代理人 1101", "zzz1111": "代理人 1111", "zzz1121": "代理人 1121", "zzz1131": "代理人 1131", "zzz1141": "代理人 1141", "zzz1151": "代理人 1151", "zzz1161": "代理人 1161", "zzz1171": "代理人 1171", "zzz1181": "代理人 1181", "zzz1191": "代理人 1191", "zzz1201": "代理人 1201", "zzz1211": "代理人 1211", "zzz1221": "代理人 1221", "zzz1241": "代理人 1241", "zzz1251": "代理人 1251", "zzz1261": "代理人 1261", "zzz1271": "代理人 1271", "zzz1281": "代理人 1281", "zzz1291": "代理人 1291", "zzz1301": "代理人 1301", "zzz1311": "代理人 1311", "zzz1321": "代理人 1321", "zzz1331": "代理人 1331", "zzz1341": "代理人 1341", "zzz1351": "代理人 1351", "zzz1361": "代理人 1361", "zzz1371": "代理人 1371", "zzz1381": "代理人 1381", "zzz1391": "代理人 1391", "zzz1401": "代理人 1401", "zzz1411": "代理人 1411", "zzz1421": "代理人 1421", "zzz1431": "代理人 1431", "zzz1441": "代理人 1441", "zzz1451": "代理人 1451", "zzz1461": "代理人 1461", "zzz1471": "代理人 1471", "zzz1481": "代理人 1481", "zzz1491": "代理人 1491", "zzz1501": "代理人 1501", "zzz1511": "代理人 1511", "zzz1521": "代理人 1521", "zzz1531": "代理人 1531", "zzz1541": "代理人 1541", "zzz1551": "代理人 1551", "zzz1561": "代理人 1561", "zzz1571": "代理人 1571", "zzz1581": "代理人 1581", "zzz1591": "代理人 1591", "zzz1611": "代理人 1611", "zzz1621": "代理人 1621", "zzz1631": "代理人 1631", "zzz1641": "代理人 1641"}};
+const portraitStorage=id=>'portrait.v1.'+id;
+function readPortraits(id){
+ try{return JSON.parse(localStorage.getItem(portraitStorage(id))||'{}')||{};}catch{return {};}
+}
+function pinnedPortrait(id,key){
+ const code=readPortraits(id)[key||'passport'];
+ return Object.values(portraitCatalog).some(group=>Object.prototype.hasOwnProperty.call(group,code))?code:'';
+}
+function avatarBadge(game,letter){
+ const label=({genshin:'原',starrail:'轨',zenless:'绝'})[game]||letter||'账';
+ return '<span role="img" aria-label="本地标识" class="avatar-placeholder icon-badge '+esc(game||'passport')+'">'+esc(label)+'</span>';
+}
 function imageMarkup(a,r){
- const source=r?a.roleProfiles?.[r.game+':'+r.uid+':'+(r.serverId||r.server)]:{avatar:a.avatar};
- if(!source?.avatar){const label=!r&&a.avatarState==='not_set'?'未设置通行证头像':r?(source?.state==='not_provided'?'接口未提供角色头像':source?.state==='unavailable'?'角色头像地址不可用':'尚未获取角色头像'):'尚未获取通行证头像';return '<span class="avatar-placeholder" role="img" aria-label="'+label+'" title="'+label+'">◉</span>';}
- const url=window.HoYoPlatform.imageUrl(a,r);
- return '<img class="avatar" data-avatar-owner="'+esc(a.id)+'" data-avatar-role="'+esc(r?r.game+':'+r.uid+':'+(r.serverId||r.server):'')+'" src="'+esc(url)+'" alt="头像未缓存" referrerpolicy="no-referrer">';
+ const key=r?r.game+':'+r.uid+':'+(r.serverId||r.server):'';
+ const profile=r?a.roleProfiles?.[key]:a;
+ const local=pinnedPortrait(a.id,key)||(/^[a-z0-9]{1,18}$/.test(profile?.iconKey||'')?profile.iconKey:'');
+ const letter=Array.from(String(a.label||'').trim())[0]||'账';
+ if(!local&&!profile?.avatar)return avatarBadge(r?.game,letter);
+ const url=local?'../icons/'+local+'.png':window.HoYoPlatform.imageUrl(a,r);
+ return '<img class="avatar" data-letter="'+esc(letter)+'" data-game="'+esc(r?.game||'')+'" data-avatar-owner="'+esc(a.id)+'" data-avatar-role="'+esc(key)+'" src="'+esc(url)+'" alt="头像" referrerpolicy="no-referrer">';
 }
 
 const names={genshin:'原神',starrail:'崩坏：星穹铁道',zenless:'绝区零'};
@@ -154,7 +170,7 @@ $('#groups').onclick=e=>{
  const b=e.target.closest('[data-expand]');if(!b)return;
  expanded.has(b.dataset.expand)?expanded.delete(b.dataset.expand):expanded.add(b.dataset.expand);render();persistPreferences();
 };
-$('#accountMenu').onclick=e=>{const b=e.target.closest('[data-select],[data-remove]');if(!b)return;operation(async()=>{if(b.dataset.remove){if(!confirm('移除此账号及本机保存的登录状态？'))return;state=await api('/api/accounts/remove',{accountId:b.dataset.remove});expanded.delete(b.dataset.remove);}else state=await api('/api/accounts/select',{accountId:b.dataset.select});});};
+$('#accountMenu').onclick=e=>{const b=e.target.closest('[data-select],[data-remove]');if(!b)return;operation(async()=>{if(b.dataset.remove){if(!confirm('移除此账号及本机保存的登录状态？'))return;state=await api('/api/accounts/remove',{accountId:b.dataset.remove});expanded.delete(b.dataset.remove);try{localStorage.removeItem(portraitStorage(b.dataset.remove));}catch{}}else state=await api('/api/accounts/select',{accountId:b.dataset.select});});};
 $('#account').onclick=()=>{$('#accountMenu').hidden=!$('#accountMenu').hidden;$('#account').setAttribute('aria-expanded',String(!$('#accountMenu').hidden));};
 document.addEventListener('click',e=>{if(!e.target.closest('#accountMenu,#account')){$('#accountMenu').hidden=true;$('#account').setAttribute('aria-expanded','false');}});
 $('#refresh').onclick=beginRefresh;
@@ -249,7 +265,23 @@ function updateEstimates(only){
 let estimateTimer=null;
 function resumeEstimates(){clearInterval(estimateTimer);estimateTimer=null;updateEstimates();if(!document.hidden)estimateTimer=setInterval(updateEstimates,1000);}
 document.addEventListener('visibilitychange',resumeEstimates);window.addEventListener('hoyo-resume',resumeEstimates);window.addEventListener('pageshow',resumeEstimates);resumeEstimates();
-document.addEventListener('error',e=>{if(e.target.matches?.('img.avatar')){reportAvatar(e,false);const fallback=document.createElement('span');fallback.className='avatar-placeholder';fallback.textContent='◉';fallback.title='头像未缓存或加载失败';e.target.replaceWith(fallback);}},true);
+document.addEventListener('error',e=>{
+ const el=e.target;
+ if(el.matches?.('img.avatar'))el.outerHTML=avatarBadge(el.dataset.game,el.dataset.letter);
+ if(el.matches?.('img.reward-icon'))el.replaceWith(rewardBadge(el.dataset.name));
+},true);
+function rewardBadge(name){
+ const b=document.createElement('span');b.className='reward-badge';
+ b.textContent=Array.from(name||'礼')[0];b.setAttribute('aria-hidden','true');return b;
+}
+const builtInRewards={"genshin": {"原石": "pa1", "摩拉": "pa2", "大英雄的经验": "pa3", "冒险家的经验": "pa4", "精锻用魔矿": "pa5", "精锻用良矿": "pa6", "精锻用杂矿": "pa7", "原粹树脂": "pa8"}, "starrail": {"星琼": "sr1", "信用点": "sr2", "开拓力": "sr11", "燃料": "sr201", "旅情见闻": "sr211", "冒险记录": "sr212", "漫游指南": "sr213", "稀薄以太": "sr221", "凝缩以太": "sr222", "提纯以太": "sr223", "遗失光尘": "sr231", "遗失碎金": "sr232", "遗失晶块": "sr233", "遗失精粹": "sr234"}};
+function rewardMarkup(a,r,item,index){
+ const name=String(item.name||'').trim();
+ const key=builtInRewards[r.game]?.[name];
+ const category=/菲林|原石|星琼/.test(name)?'gem':/丁尼|摩拉|信用点/.test(name)?'coin':/调查员记录|经验|记录|指南/.test(name)?'book':/电源|以太|矿|材料/.test(name)?'power':'gift';
+ const src=typeof key==='string'?'../icons/'+key+'.png':item.icon?HoYoPlatform.rewardUrl(a.id,r.game+':'+r.uid+':'+(r.serverId||r.server),index):'';
+ return src?'<img class="reward-icon" alt="" loading="lazy" data-name="'+esc(name)+'" referrerpolicy="no-referrer" src="'+esc(src)+'">':'<span class="reward-symbol '+category+'" aria-hidden="true"></span>';
+}
 function renderFilters(){
  const accountIds=preferences.accountIds===null?state.accounts.map(a=>a.id):preferences.accountIds;
  const roleKeys=preferences.roleKeys===null?state.accounts.flatMap(a=>a.roles.map(r=>roleKey(a,r))):preferences.roleKeys;
@@ -297,7 +329,7 @@ function finishDrag(cancel){
 document.addEventListener('pointerup',()=>finishDrag(false));document.addEventListener('pointercancel',()=>finishDrag(true));
 function showProfileStatus(){
  const a=state.accounts.find(a=>a.id===state.selectedId);
- $('#profileStatus').textContent=!a?'请先登录账号':(a.profileState==='loaded'?'已读取官方通行证资料':'通行证资料尚未获取')+' · '+(a.avatarState==='not_set'?'账号未设置头像':a.avatarState==='loaded'?'头像地址已获取；加载失败时显示占位':a.avatarState==='not_provided'?'官方未提供头像地址，未确认是否设置':'头像尚未获取')+(a.profileError?' · 最近一次补全未成功，保留旧资料':'');
+ $('#profileStatus').textContent=!a?'请先登录账号':(a.profileState==='loaded'?'已读取官方通行证资料':'通行证资料尚未获取')+' · '+(a.avatarState==='not_set'?'账号未设置头像':a.avatarState==='loaded'?'头像地址已获取，缺图时使用本地标识':a.avatarState==='not_provided'?'官方未提供头像地址，未确认是否设置':'头像尚未获取')+(a.profileError?' · 最近一次补全未成功，保留旧资料':'');
 }
 $('#settingsDialog').addEventListener('toggle',showProfileStatus);
 let profileJob=null,profileTimer=null,profilePolling=false,profileFailures=0;
@@ -332,3 +364,43 @@ function reportAvatar(event,success){
 }
 document.addEventListener('load',e=>reportAvatar(e,true),true);
 document.addEventListener('error',e=>reportAvatar(e,false),true);
+
+(()=>{
+ const picker=$('#portraitPicker'),owner=$('#portraitOwner'),game=$('#portraitGame'),grid=$('#portraitGrid');
+ let options=[];
+ function update(){
+  const current=options[owner.selectedIndex];if(!current)return;
+  const pinned=pinnedPortrait(current.id,current.key);
+  grid.replaceChildren();
+  for(const [code,name] of Object.entries(portraitCatalog[game.value])){
+   const btn=document.createElement('button'),img=document.createElement('img');
+   btn.type='button';btn.title=name;btn.setAttribute('aria-label',name);btn.setAttribute('aria-pressed',String(pinned===code));
+   img.alt='';img.loading='lazy';img.src='../icons/'+code+'.png';btn.append(img);
+   btn.onclick=()=>save(code);grid.append(btn);
+  }
+  grid.scrollTop=0;
+ }
+ function save(code){
+  const target=options[owner.selectedIndex];
+  if(!target||!state.accounts.some(a=>a.id===target.id))return picker.close();
+  const values=readPortraits(target.id);
+  if(code)values[target.key]=code;else delete values[target.key];
+  try{localStorage.setItem(portraitStorage(target.id),JSON.stringify(values));}
+  catch{alert('本机存储不可用，无法保存头像');return;}
+  picker.close();render();window.dispatchEvent(new Event('spindrift-local-portrait'));
+ }
+ $('#localPortraits').onclick=()=>{
+  options=[];owner.replaceChildren();
+  for(const a of state.accounts){
+   const add=(key,title,tab)=>{options.push({id:a.id,key,tab});owner.add(new Option(title));};
+   add('passport','通行证 · '+(a.label||a.id)+' · '+a.id,'genshin');
+   for(const r of a.roles||[])add(r.game+':'+r.uid+':'+(r.serverId||r.server),names[r.game]+' · '+r.nickname+' · '+r.uid,r.game);
+  }
+  if(!options.length){alert('请先登录通行证');return;}
+  owner.selectedIndex=Math.max(0,options.findIndex(v=>v.id===state.selectedId));
+  owner.onchange();picker.showModal();
+ };
+ owner.onchange=()=>{game.value=options[owner.selectedIndex].tab;update();};
+ game.onchange=update;
+ $('#resetPortrait').onclick=()=>save('');
+})();

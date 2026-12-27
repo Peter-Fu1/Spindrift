@@ -47,24 +47,30 @@ class Repository(private val store:AccountPersistence,private val api:ApiClient,
    }catch(_:Exception){}finally{synchronized(lock){profilePending.remove(account.id)};if(!closed&&beganWithoutFp&&account.secret?.let{DeviceFingerprint.formal(it)}!=null&&account.metadata.has("profileHadFp")&&!account.metadata.optBoolean("profileHadFp"))prepareProfiles(setOf(account.id))}
   }
  }
+ fun needsRemoteIcon(owner:String,key:String):Boolean=synchronized(lock){
+  accounts[owner]?.let{LocalIcons.localProfile(it.metadata,if(key=="account")"" else key).isBlank()}?:false
+ }
  private fun profileNeedsRepair(a:Account):Boolean {
-  if(a.metadata.optString("label") in setOf("","未获取昵称","米游社账号")||SafeImages.url(a.metadata.optString("avatar"))==null)return true
+  if(a.metadata.optString("label") in setOf("","未获取昵称","米游社账号")||(LocalIcons.localProfile(a.metadata,"").isEmpty()&&SafeImages.url(a.metadata.optString("avatar"))==null))return true
   val sources=mutableListOf("account" to a.metadata.optString("avatar"))
   for(saved in a.metadata.optJSONArray("roles")?.objects().orEmpty()){
    val key=Role.fromSaved(saved).key();val url=a.metadata.optJSONObject("roleProfiles")?.optJSONObject(key)?.optString("avatar").orEmpty()
+   if(LocalIcons.localProfile(a.metadata,key).isNotBlank()&&saved.optString("nickname").isNotBlank())continue
    if(SafeImages.url(url)==null||saved.optString("nickname").isBlank()&&a.metadata.optJSONObject("roleProfiles")?.optJSONObject(key)?.optString("nickname").isNullOrBlank())return true;sources.add(key to url)
   }
-  return profileImages?.let{images->sources.any{(key,url)->images.cached(a.id,key,url)==null}}?:false
+  return profileImages?.let{images->sources.any{(key,url)->needsRemoteIcon(a.id,key)&&images.cached(a.id,key,url)==null}}?:false
  }
  private fun applyProfile(account:Account,result:JSONObject){
   val meta=account.metadata.copyJson();result.optJSONObject("user")?.let{u->
    u.optString("label").takeIf{it.isNotBlank()}?.let{meta.put("label",it)}
+   if(u.optString("iconKey").isNotBlank()||u.optString("avatar").isNotBlank())meta.put("iconKey",u.optString("iconKey"))
    if(SafeImages.url(u.optString("avatar"))!=null)meta.put("avatar",u.getString("avatar")).put("avatarState","loaded")
    else if(SafeImages.url(meta.optString("avatar"))==null)meta.put("avatar","").put("avatarState",u.getString("avatarState"))
    meta.put("profileState","loaded")
   };meta.put("profileError",result.optBoolean("userFailed")).put("profileCheckedAt",clock()).put("profileHadFp",result.optBoolean("hadFp"))
   val profiles=meta.optJSONObject("roleProfiles")?:JSONObject()
   result.getJSONObject("roles").keys().forEach{key->val row=result.getJSONObject("roles").getJSONObject(key);val merged=profiles.optJSONObject(key)?.copyJson()?:JSONObject()
+   if(row.optString("iconKey").isNotBlank()||row.optString("avatar").isNotBlank())merged.put("iconKey",row.optString("iconKey"))
    if(SafeImages.url(row.optString("avatar"))!=null||SafeImages.url(merged.optString("avatar"))==null){merged.put("avatar",row.optString("avatar")).put("state",row.optString("state"))}
    row.optString("nickname").takeIf{it.isNotBlank()}?.let{merged.put("nickname",it)};profiles.put(key,merged)}
   meta.put("roleProfiles",profiles);store.save(Account(account.id,meta,account.secret,account.revision));meta.keys().forEach{key->account.metadata.put(key,meta.get(key))}
@@ -72,7 +78,7 @@ class Repository(private val store:AccountPersistence,private val api:ApiClient,
  private fun warmProfile(a:Account,valid:()->Boolean={true}){
   val images=profileImages?:return;val deadline=System.nanoTime()+8000000000L
   val sources=mutableListOf("account" to a.metadata.optString("avatar"));a.metadata.optJSONObject("roleProfiles")?.let{p->p.keys().forEach{key->sources.add(key to p.getJSONObject(key).optString("avatar"))}}
-  for((key,url) in sources){val left=(deadline-System.nanoTime())/1000000;if(left<=0)return;if(SafeImages.url(url)!=null)images.fetch(a.id,key,url,left,valid)}
+  for((key,url) in sources){val left=(deadline-System.nanoTime())/1000000;if(left<=0)return;if(needsRemoteIcon(a.id,key)&&SafeImages.url(url)!=null)images.fetch(a.id,key,url,left,valid)}
  }
  private val refreshExecutor=Executors.newSingleThreadExecutor()
  private var job:JSONObject?=null
@@ -108,7 +114,7 @@ class Repository(private val store:AccountPersistence,private val api:ApiClient,
  fun rewardImage(owner:String,key:String,index:Int)=checkin.reward(owner,key,index)
  fun diagnosticRefreshId():String?=synchronized(lock){lastDiagnosticScope?:job?.optString("refreshId")}
 
- fun view():JSONObject=synchronized(lock){obj("runtimeVersion" to BuildConfig.VERSION_NAME,"backendVersion" to "android-ui-41","selectedId" to selected,"uiPreferences" to UiPreferences.normalize(uiPreferences,accounts.values),"accounts" to JSONArray(accounts.values.map{it.metadata.copyJson().put("id",it.id).put("fingerprint",DeviceFingerprint.status(it.secret,clock()))}))}
+ fun view():JSONObject=synchronized(lock){obj("runtimeVersion" to BuildConfig.VERSION_NAME,"backendVersion" to "android-ui-41","selectedId" to selected,"uiPreferences" to UiPreferences.normalize(uiPreferences,accounts.values),"accounts" to JSONArray(accounts.values.map{LocalIcons.decorate(it.metadata.copyJson()).put("id",it.id).put("fingerprint",DeviceFingerprint.status(it.secret,clock()))}))}
  private fun progress():JSONObject=synchronized(lock){view().put("refresh",job?.copyJson()?:JSONObject.NULL)}
  private fun active()=job?.optString("status")=="running"
  fun dispatch(path:String,method:String,body:JSONObject):JSONObject {
@@ -306,17 +312,19 @@ class Repository(private val store:AccountPersistence,private val api:ApiClient,
   try{
    val response=api.pollQr(qr.device,qr.ticket,id);val data=api.data(response);val status=data.getString("status")
    if(status!="Confirmed")return obj("status" to if(status=="Scanned")"scanned" else "pending")
-   val result=commitLogin(ApiClient.cookiesFrom(response.headers),id,valid={synchronized(lock){qrs[id]===qr&&qr.expires>=clock()}})
+   val result=commitLogin(ApiClient.cookiesFrom(response.headers).also{attachWishGrant(it,response.headers)},id,valid={synchronized(lock){qrs[id]===qr&&qr.expires>=clock()}})
    synchronized(lock){if(qrs[id]===qr)qr.result=result}
    return result
   } catch(e:Exception){api.diagnostics.event("login_failed",retcode=(e as? PublicError)?.retcode,trace=api.diagnostics.trace("qr-session:"+id,"account",id),stage="authentication",source="qr",exceptionCategory=publicExceptionCategory(e));throw e} finally{synchronized(lock){qr.polling=false}}
  }
  private fun commitLogin(cookies:JSONObject,id:String,valid:()->Boolean,source:String="qr",device:String?=null):JSONObject {
+   val wishGrant=cookies.remove("_wishGrant") as? String
    val accountId=ApiClient.verifiedCookies(cookies)
    val secret=obj("cookies" to cookies,"deviceId" to (device?:UUID.randomUUID().toString()),"profileKey" to "account-"+UUID.randomUUID().toString())
    secret.put("cookies",DeviceFingerprint.cookies(secret))
    synchronized(lock){accounts[accountId]?.secret?.let{old->for(k in listOf("deviceId","profileKey","deviceFp","deviceFpPending","deviceFpContext","deviceFpAttemptAt"))old.opt(k)?.let{secret.put(k,it)};if(!secret.has("deviceFp"))old.opt("deviceFp")?.let{secret.put("deviceFp",it)}}}
    secret.put("cookies",DeviceFingerprint.cookies(secret))
+   if(wishGrant!=null)secret.put("wishSession",wishGrant)
    val roles=api.discover(secret,id)
    if(source=="sms")api.diagnostics.login("roles_discovered",id,"role_discovery")
    return synchronized(lock){
@@ -324,7 +332,8 @@ class Repository(private val store:AccountPersistence,private val api:ApiClient,
     if(fpOperation!=null||closed)throw PublicError("REFRESH_IN_PROGRESS")
     val previous=accounts[accountId]
     val same=previous?.secret?.optJSONObject("cookies")?.let{old->ApiClient.AUTH_NAMES.all{old.optString(it)==cookies.optString(it)}}==true
-    if(same){
+    if(same&&(wishGrant==null||wishGrant==previous?.secret?.optString("wishSession"))&&previous!=null&&previous.metadata.optString("auth")!="expired"){
+     checkin.persistLogin(previous,uiPreferences,valid,existing=true)
      prepareProfiles(setOf(accountId))
      val result=obj("status" to "confirmed","code" to "ALREADY_LOGGED_IN","initialRefresh" to obj("status" to "not_needed"))
      if(previous?.secret?.let{DeviceFingerprint.formal(it)}==null&&!active()&&manualScope==null){
@@ -336,7 +345,11 @@ class Repository(private val store:AccountPersistence,private val api:ApiClient,
     if(previous!=null){for(k in listOf("deviceId","profileKey","deviceFp","deviceFpPending","deviceFpContext","deviceFpAttemptAt"))previous.secret?.opt(k)?.let{secret.put(k,it)};if(!secret.has("deviceFp"))previous.secret?.opt("deviceFp")?.let{secret.put("deviceFp",it)}}
     val metadata=obj("id" to accountId,"label" to (previous?.metadata?.optString("label")?:"未获取昵称"),"avatar" to (previous?.metadata?.optString("avatar")?:""),"profileState" to previous?.metadata?.optString("profileState","unavailable"),"avatarState" to previous?.metadata?.optString("avatarState","unavailable"),"profileError" to previous?.metadata?.optBoolean("profileError",false),"roleProfiles" to (previous?.metadata?.optJSONObject("roleProfiles")?:JSONObject()),"roles" to JSONArray(roles.map{it.json()}),"games" to (previous?.metadata?.optJSONArray("games")?:JSONArray()),"verification" to JSONObject(),"auth" to "authenticated")
     val account=Account(accountId,metadata,secret)
-    store.save(account,true);if(source=="sms")api.diagnostics.login("account_committed",id,"persist",committed=true);accounts[accountId]=account;selected=accountId;uiPreferences=UiPreferences.normalize(uiPreferences,accounts.values);store.saveUi(uiPreferences);prepareProfiles(setOf(accountId))
+    val nextUi=UiPreferences.normalize(uiPreferences.copyJson(),(accounts+(accountId to account)).values)
+    checkin.persistLogin(account,nextUi,valid)
+    if(source=="sms")api.diagnostics.login("account_committed",id,"persist",committed=true)
+    accounts[accountId]=account;selected=accountId;uiPreferences=nextUi
+    prepareProfiles(setOf(accountId))
     api.diagnostics.event("account_authenticated",classification="authenticated",trace=api.diagnostics.trace(accountId,"account",id),stage="authentication",source=source)
     roles.forEach{api.diagnostics.event("role_resolved",it.game,classification="resolved",trace=api.diagnostics.trace(accountId,it.key(),id),stage="role_discovery",source=source)}
     val result=obj("status" to "confirmed","code" to if(previous==null)"LOGIN_SUCCESS" else "ACCOUNT_UPDATED","initialRefresh" to obj("status" to "not_needed"))
@@ -414,7 +427,7 @@ class Repository(private val store:AccountPersistence,private val api:ApiClient,
     val response=api.note(secret,pair.second,current.getString("refreshId"),trace=trace)
     val code=response.json.getInt("retcode")
     synchronized(lock){if(job===current&&!cancelled&&generation==version){val k=challengeKey(pair.first,pair.second);challenges.remove(k);(NoteChallenge.parse(response,owner=pair.first.id,role=pair.second)?:NoteChallenge.fromRecord(response,pair.first.id,pair.second))?.let{challenges[k]=it}}}
-    if(code!=0){
+    if(code!=0&&NoteParser.status(code)!="auth_expired"){
      val context=VerificationContext.inspect(response)
      synchronized(lock){if(job!==current||cancelled||generation!=version)return;row.put("challengeKind",context.kind)}
      api.diagnostics.event("verification_context_checked",pair.second.game,retcode=code,
@@ -436,7 +449,7 @@ class Repository(private val store:AccountPersistence,private val api:ApiClient,
      else{val status=NoteParser.status(code);failNote(pair.first,pair.second,status,code)
       val recover=current.optString("trigger")=="manual"&&DeviceFingerprint.formal(secret)!=null&&code in setOf(1034,10035,5003,10041)
       row.put("autoRecover",recover).put("state",if(recover||status=="risk_control_required")"verification_required" else "failed").put("error",status).put("retcode",code)
-      if(!recover&&status!="risk_control_required")resolveVerification(pair.first,pair.second,code,row.optString("challengeKind","none"),trace)
+      if(!recover&&status !in setOf("risk_control_required","auth_expired"))resolveVerification(pair.first,pair.second,code,row.optString("challengeKind","none"),trace)
      }
     }
    }catch(e:Exception){synchronized(lock){if(job===current&&!cancelled){val status=if(e is PublicError&&e.code=="AUTH_EXPIRED")"auth_expired" else if(e is PublicError&&e.code=="SAVE_FAILED")"session_persist_failed" else if(e is PublicError&&e.code=="RESPONSE_INVALID")"response_invalid" else if(e is PublicError&&e.code=="REFRESH_COOLDOWN")"upstream_rate_limited" else "network_error";runCatching{failNote(pair.first,pair.second,status)};row.put("state","failed").put("error",status).put("failureStage",stage);api.diagnostics.event("notes_failed",pair.second.game,retcode=(e as? PublicError)?.retcode,classification=status,trace=trace,stage=stage,source="native_api",exceptionCategory=status)}}}

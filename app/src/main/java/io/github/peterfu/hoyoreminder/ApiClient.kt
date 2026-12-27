@@ -200,9 +200,10 @@ class ApiClient(val transport:Transport,val diagnostics:Diagnostics=Diagnostics(
    if(!valid())throw PublicError("CANCELLED")
    if(user.optString("uid")!=account.id)throw PublicError("AUTH_EXPIRED")
    val image=SafeImages.passport(user)
+   val builtIn=listOf(image.url.orEmpty(),user.optString("avatar_url"),user.optString("avatar")).map{LocalIcons.avatar("passport",it)}.firstOrNull{it.isNotEmpty()}.orEmpty()
    diagnostics.avatar("avatar_source_resolved",account.id,result=if(image.present)"valid" else "missing",resolver=image.kind,present=image.present)
    diagnostics.avatar("avatar_url_validated",account.id,result=if(image.url!=null)"valid" else "invalid_url",reason=image.reason,resolver=image.kind,present=image.present)
-   result.put("user",obj("label" to user.optString("nickname").take(100),"avatar" to image.url.orEmpty(),"avatarState" to if(image.url!=null)"loaded" else if(!image.present)"not_provided" else "unavailable"))
+   result.put("user",obj("label" to user.optString("nickname").take(100),"iconKey" to builtIn,"avatar" to image.url.orEmpty(),"avatarState" to if(image.url!=null)"loaded" else if(!image.present)"not_provided" else "unavailable"))
   }catch(e:Exception){if(e is PublicError&&e.code=="CANCELLED")throw e;diagnostics.avatar("avatar_source_resolved",account.id,result="source_failed",http=(e as? PublicError)?.httpStatus,retcode=(e as? PublicError)?.retcode);result.put("userFailed",true)}
   for(saved in account.metadata.getJSONArray("roles").objects()){
    if(System.nanoTime()+35_000_000_000L>deadline){result.put("incomplete",true);break}
@@ -221,9 +222,11 @@ class ApiClient(val transport:Transport,val diagnostics:Diagnostics=Diagnostics(
     if(!inner?.optString("uid").isNullOrBlank()&&inner!!.optString("uid")!=role.uid)throw PublicError("RESPONSE_INVALID")
     val candidate=listOf(value.optString("cur_head_icon_url"),inner?.optString("AvatarUrl").orEmpty(),inner?.optString("game_head_icon").orEmpty()).firstOrNull{it.isNotBlank()}
     val avatar=SafeImages.url(candidate.orEmpty())
+    val iconKey=listOf(candidate.orEmpty(),value.optString("cur_head_icon"),inner?.optString("avatar_id").orEmpty())
+        .map{LocalIcons.avatar(role.game.id,it)}.firstOrNull{it.isNotEmpty()}.orEmpty()
     diagnostics.avatar("avatar_source_resolved",account.id,role.key(),"game_role",if(candidate==null)"missing" else "valid")
     diagnostics.avatar("avatar_url_validated",account.id,role.key(),"game_role",if(avatar==null)"invalid_url" else "valid",reason=SafeImages.reason(candidate.orEmpty()),resolver="record_index",present=candidate!=null)
-    result.getJSONObject("roles").put(role.key(),obj("avatar" to avatar.orEmpty(),"state" to if(avatar!=null)"loaded" else if(candidate==null)"not_provided" else "unavailable","nickname" to inner?.optString("nickname").orEmpty().take(100)))
+    result.getJSONObject("roles").put(role.key(),obj("avatar" to avatar.orEmpty(),"iconKey" to iconKey,"state" to if(avatar!=null)"loaded" else if(candidate==null)"not_provided" else "unavailable","nickname" to inner?.optString("nickname").orEmpty().take(100)))
    }catch(e:Exception){if(e is PublicError&&e.code=="CANCELLED")throw e;result.put("incomplete",true);diagnostics.avatar("avatar_source_resolved",account.id,role.key(),"game_role","source_failed",http=(e as? PublicError)?.httpStatus,retcode=(e as? PublicError)?.retcode)}
   }
   return result
