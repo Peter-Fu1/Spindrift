@@ -1,6 +1,10 @@
 # Windows 浏览器 UI Preview
 
-此入口只用于编辑 Android 界面；不需要 Android Studio、SDK、Gradle、Node 或 Python。不要将它与诊断 APK 的 Preview 构建混淆。
+在仓库根目录运行 `node tools/ui-preview/serve.cjs`，或双击 `tools/ui-preview/Start-Preview.cmd`。需要 Node.js，无需安装 npm 依赖。
+
+打开 [抽卡记录预览](http://127.0.0.1:5527/tools/ui-preview/index.html?preview=1&page=wishes)。保存 Web 文件或 `app/src/main/assets/wish-text.json` 后，页面会重载并保留所选游戏和卡池。服务只监听本机，Ctrl+C 可停止。
+
+抽卡页和 Android 使用同一份渲染代码。浏览器示例数据只用于排版，按钮不执行真实同步、导出、补录或查询。修改源码后需重新构建 APK 才能更新手机端。也可以使用下方 Live Server 方式。
 
 ## VS Code + Live Server
 

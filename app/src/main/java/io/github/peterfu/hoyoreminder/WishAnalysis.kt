@@ -63,9 +63,9 @@ internal class WishCalendar(private val assets:AssetManager) {
 }
 
 internal class WishStats(val list:List<Pull>,private val hits:Map<String,WishHit>) {
-    val indexes=list.indices.filter{list[it].rank=="5"}
+    val indexes=list.indices.filter{list[it].tier=="5"}
     val pity=indexes.firstOrNull()?:list.size
-    val four=list.count{it.rank=="4"}
+    val four=list.count{it.tier=="4"}
     private val marks=indexes.map{hits[list[it].id]?.mark}
     val up=marks.count{it==WishMark.UP}
     val off=marks.count{it==WishMark.OFF}
@@ -77,8 +77,8 @@ internal class WishStats(val list:List<Pull>,private val hits:Map<String,WishHit
     val averageUp=average(indexes.filter{hits[list[it].id]?.mark==WishMark.UP}.zipWithNext{a,b->b-a})
     val fiveRate=rate(indexes.size,list.size)
     val upRate=rate(up,up+off)
-    val fourUp=list.count{it.rank=="4" && hits[it.id]?.mark==WishMark.UP}
-    val fourOff=list.count{it.rank=="4" && hits[it.id]?.mark==WishMark.OFF}
+    val fourUp=list.count{it.tier=="4" && hits[it.id]?.mark==WishMark.UP}
+    val fourOff=list.count{it.tier=="4" && hits[it.id]?.mark==WishMark.OFF}
     // Newest first. An immediately preceding non-UP guarantees the next UP.
     // Exclude the oldest outcome, unclassified pairs and obvious gaps from this estimate.
     private val openRolls=spans.indices.filter{i->

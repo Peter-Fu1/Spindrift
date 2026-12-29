@@ -68,8 +68,12 @@ class MainActivity:ComponentActivity() {
   try{saveDiagnostics.launch("HoYoReminder-diagnostics.jsonl")}catch(e:Exception){exportText=null;throw PublicError("SAVE_FAILED")}
  }
  @SuppressLint("SetJavaScriptEnabled")
+ private lateinit var wishes:WishController
+ override fun onSaveInstanceState(outState:Bundle){wishes.saveState(outState);super.onSaveInstanceState(outState)}
  override fun onCreate(savedInstanceState:Bundle?) {
   super.onCreate(savedInstanceState)
+  WishSync.retire(applicationContext)
+  wishes=WishController(this).also{it.restore(savedInstanceState)}
   WindowCompat.setDecorFitsSystemWindows(window,false)
   root=FrameLayout(this).apply{setBackgroundColor(0xff1976dc.toInt())};setContentView(root)
   ViewCompat.setOnApplyWindowInsetsListener(root){v,insets->val safe=insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime() or WindowInsetsCompat.Type.displayCutout());v.setPadding(safe.left,safe.top,safe.right,safe.bottom);WindowInsetsCompat.Builder(insets).setInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime() or WindowInsetsCompat.Type.displayCutout(),Insets.NONE).build()}
@@ -121,6 +125,10 @@ class MainActivity:ComponentActivity() {
     }}
    }
    if(!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))throw PublicError("BRIDGE_UNSUPPORTED")
+   WebViewCompat.addWebMessageListener(ui,"SpindriftWishes",setOf(ORIGIN)){view,message,origin,mainFrame,reply->
+    if(mainFrame && origin.toString()==ORIGIN && view.url==PAGE && !destroyed)
+     message.data?.let{wishes.receive(it,reply)}
+   }
    WebViewCompat.addWebMessageListener(ui,"HoYoNative",setOf(ORIGIN)){_,message,origin,mainFrame,reply->
     if(!mainFrame||origin.toString()!=ORIGIN||destroyed)return@addWebMessageListener
     val text=message.data?:return@addWebMessageListener;if(text.length>65536)return@addWebMessageListener
@@ -128,11 +136,6 @@ class MainActivity:ComponentActivity() {
     val id=request.optString("id");if(!Regex("[0-9]{1,10}").matches(id))return@addWebMessageListener
     if(request.optString("method")=="CANCEL"){pending.remove(id)?.cancel(true);return@addWebMessageListener}
     if(pending.size>=32||pending.containsKey(id)){reply.postMessage(obj("id" to id,"ok" to false,"code" to "REFRESH_IN_PROGRESS","error" to publicMessage("REFRESH_IN_PROGRESS")).toString());return@addWebMessageListener}
-    if(request.optString("path")=="/api/wishes/open" && request.optString("method")=="POST"){
-     val opened=runCatching{startActivity(android.content.Intent(this@MainActivity,WishActivity::class.java))}.isSuccess
-     reply.postMessage(obj("id" to id,"ok" to opened,"result" to obj("opened" to opened),"error" to "无法打开祈愿记录").toString())
-     return@addWebMessageListener
-    }
     if(request.optString("path")=="/api/diagnostics/export"&&request.optString("method")=="POST"){
      val response=try{exportDiagnostics(request.optJSONObject("body")?.optBoolean("latestRefresh")==true);obj("id" to id,"ok" to true,"result" to obj("opened" to true))}catch(e:Exception){val code=(e as? PublicError)?.code?:"SAVE_FAILED";obj("id" to id,"ok" to false,"code" to code,"error" to publicMessage(code),"upstreamRetcode" to (e as? PublicError)?.retcode,"fpResultCode" to (e as? PublicError)?.fpResultCode)}
      reply.postMessage(response.toString());return@addWebMessageListener
@@ -151,7 +154,10 @@ class MainActivity:ComponentActivity() {
     val task=FutureTask<Unit>{
      val response=try{obj("id" to id,"ok" to true,"result" to repository.dispatch(request.optString("path"),request.optString("method"),request.optJSONObject("body")?:JSONObject()).also{value->
       val owner=request.optJSONObject("body")?.optString("accountId").orEmpty()
-      if(request.optString("path")=="/api/accounts/remove")images.remove(owner)
+      if(request.optString("path")=="/api/accounts/remove"){
+       images.remove(owner)
+       WishSync.links.clear()
+      }
       if(request.optString("path")=="/api/checkin/run"||request.optString("path")=="/api/checkin/batch/status"&&value.optJSONObject("job")?.optString("status")=="completed"){
        val book=(value.optJSONObject("ledger")?:value).optJSONObject("roles");val deadline=System.nanoTime()+8_000_000_000L
        val requested=request.optJSONObject("body")?.optJSONArray("roleKeys")?:value.optJSONObject("job")?.optJSONArray("roles")?.let{rows->org.json.JSONArray(rows.objects().map{it.getString("roleKey")})}
@@ -182,7 +188,7 @@ class MainActivity:ComponentActivity() {
     };pending[id]=task;executor.execute(task)
    }
    ui.loadUrl(PAGE)
-   onBackPressedDispatcher.addCallback(this,object:OnBackPressedCallback(true){override fun handleOnBackPressed(){if(verification.isOpen()){verification.back();return};ui.evaluateJavascript("window.HoYoPlatform?.back()"){handled->if(handled!="true")finish()}}})
+   onBackPressedDispatcher.addCallback(this,object:OnBackPressedCallback(true){override fun handleOnBackPressed(){if(verification.isOpen()){verification.back();return};ui.evaluateJavascript("window.HoYoPlatform?.back() || window.WishUI?.back()"){handled->if(handled!="true")finish()}}})
   }catch(e:Exception){if(::api.isInitialized)api.diagnostics.event("app_failed",stage="startup",source="local",exceptionCategory="local_error");root.removeAllViews();root.addView(TextView(this).apply{text=publicMessage((e as? PublicError)?.code?:"LOCAL_ERROR");setPadding(24,40,24,24)})}
  }
  private fun denied()=WebResourceResponse("text/plain","UTF-8",403,"Forbidden",emptyMap(),ByteArrayInputStream(ByteArray(0)))
@@ -196,7 +202,7 @@ class MainActivity:ComponentActivity() {
  override fun onPause(){if(::verification.isInitialized)verification.pause();if(::ui.isInitialized){ui.onPause();ui.pauseTimers()};super.onPause()}
  override fun onResume(){super.onResume();if(::ui.isInitialized){ui.onResume();ui.resumeTimers();ui.evaluateJavascript("window.dispatchEvent(new Event('hoyo-resume'))",null)};if(::verification.isInitialized)verification.resume()}
  override fun onDestroy(){
-  destroyed=true;exportText=null
+  destroyed=true;wishes.close();exportText=null
   if(::repository.isInitialized)repository.onProfileReady=null
   if(::repository.isInitialized&&!isChangingConfigurations)repository.close() else if(::repository.isInitialized)repository.verifier=null
   if(::verification.isInitialized)verification.destroy()

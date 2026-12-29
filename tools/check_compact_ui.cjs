@@ -13,7 +13,7 @@ const css=baseline?require('node:child_process').execFileSync('git',['show',base
    const page=await browser.newPage({viewport:{width,height},deviceScaleFactor:2,isMobile:true,hasTouch:true});
    await page.route('https://compact.invalid/**',route=>{
     const name=new URL(route.request().url()).pathname.slice(1)||'index.html';
-    if(name.includes('..')||!['index.html','styles.css','app.js','platform-adapter.js','resource-estimate.js','ui-model.js','checkin-ui.js','sms-ui.js'].includes(name))return route.abort();
+    if(name.includes('..')||!['index.html','styles.css','app.js','platform-adapter.js','resource-estimate.js','ui-model.js','checkin-ui.js','sms-ui.js','wishes.js','wishes.css'].includes(name))return route.abort();
     return route.fulfill({body:name==='styles.css'&&css?css:fs.readFileSync(path.join(root,'web',name)),contentType:name.endsWith('.css')?'text/css':name.endsWith('.js')?'text/javascript':'text/html'});
    });
    await page.addInitScript(()=>{

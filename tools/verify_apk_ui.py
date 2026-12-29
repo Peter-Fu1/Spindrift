@@ -10,7 +10,7 @@ import zipfile
 
 UI_FILES = (
     'index.html', 'app.js', 'platform-adapter.js', 'styles.css',
-    'resource-estimate.js', 'ui-model.js', 'checkin-ui.js', 'sms-ui.js',
+    'resource-estimate.js', 'ui-model.js', 'checkin-ui.js', 'sms-ui.js','wishes.js','wishes.css',
     'normalization.mjs', 'refresh-contract.mjs', 'shared/platform-contract.mjs',
 )
 

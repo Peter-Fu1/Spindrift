@@ -9,7 +9,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   if(u.host!=='appassets.androidplatform.net'){external++;return route.abort();}
   if(u.pathname==='/profile-image')return route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK8sAAAAASUVORK5CYII=','base64')});
   const name=path.basename(u.pathname);
-  if(!['index.html','app.js','styles.css','platform-adapter.js','resource-estimate.js','ui-model.js','checkin-ui.js','sms-ui.js'].includes(name))return route.abort();
+  if(!['index.html','app.js','styles.css','platform-adapter.js','resource-estimate.js','ui-model.js','checkin-ui.js','sms-ui.js','wishes.js','wishes.css'].includes(name))return route.abort();
   return route.fulfill({body:fs.readFileSync(path.join("web",name)),contentType:name.endsWith('.html')?'text/html':name.endsWith('.css')?'text/css':'text/javascript'});
  });
  await page.addInitScript(()=>{

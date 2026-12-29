@@ -88,7 +88,7 @@ function imageMarkup(a,r){
  const local=pinnedPortrait(a.id,key)||(/^[a-z0-9]{1,18}$/.test(profile?.iconKey||'')?profile.iconKey:'');
  const letter=Array.from(String(a.label||'').trim())[0]||'账';
  if(!local&&!profile?.avatar)return avatarBadge(r?.game,letter);
- const url=local?'../icons/'+local+'.png':window.HoYoPlatform.imageUrl(a,r);
+ const url=local?'../icons/'+local+'.webp':window.HoYoPlatform.imageUrl(a,r);
  return '<img class="avatar" data-letter="'+esc(letter)+'" data-game="'+esc(r?.game||'')+'" data-avatar-owner="'+esc(a.id)+'" data-avatar-role="'+esc(key)+'" src="'+esc(url)+'" alt="头像" referrerpolicy="no-referrer">';
 }
 
@@ -279,7 +279,7 @@ function rewardMarkup(a,r,item,index){
  const name=String(item.name||'').trim();
  const key=builtInRewards[r.game]?.[name];
  const category=/菲林|原石|星琼/.test(name)?'gem':/丁尼|摩拉|信用点/.test(name)?'coin':/调查员记录|经验|记录|指南/.test(name)?'book':/电源|以太|矿|材料/.test(name)?'power':'gift';
- const src=typeof key==='string'?'../icons/'+key+'.png':item.icon?HoYoPlatform.rewardUrl(a.id,r.game+':'+r.uid+':'+(r.serverId||r.server),index):'';
+ const src=typeof key==='string'?'../icons/'+key+'.webp':item.icon?HoYoPlatform.rewardUrl(a.id,r.game+':'+r.uid+':'+(r.serverId||r.server),index):'';
  return src?'<img class="reward-icon" alt="" loading="lazy" data-name="'+esc(name)+'" referrerpolicy="no-referrer" src="'+esc(src)+'">':'<span class="reward-symbol '+category+'" aria-hidden="true"></span>';
 }
 function renderFilters(){
@@ -292,6 +292,7 @@ function renderFilters(){
 }
 $('#filter').onclick=()=>{renderFilters();window.HoYoCheckin?.renderAuto();$('#filterDialog').showModal();};
 $('#filterDialog').addEventListener('change',e=>{
+ if(e.target.closest('#autoCheckinOptions'))return; // Sign-in settings have their own save queue.
  const a=e.target.dataset.filterAccount,r=e.target.dataset.filterRole;
  if(a){const set=new Set(preferences.accountIds??state.accounts.map(a=>a.id));e.target.checked?set.add(a):set.delete(a);preferences.accountIds=[...set];}
  if(r){const set=new Set(preferences.roleKeys??state.accounts.flatMap(a=>a.roles.map(r=>roleKey(a,r))));e.target.checked?set.add(r):set.delete(r);preferences.roleKeys=[...set];}
@@ -375,7 +376,7 @@ document.addEventListener('error',e=>reportAvatar(e,false),true);
   for(const [code,name] of Object.entries(portraitCatalog[game.value])){
    const btn=document.createElement('button'),img=document.createElement('img');
    btn.type='button';btn.title=name;btn.setAttribute('aria-label',name);btn.setAttribute('aria-pressed',String(pinned===code));
-   img.alt='';img.loading='lazy';img.src='../icons/'+code+'.png';btn.append(img);
+   img.alt='';img.loading='lazy';img.src='../icons/'+code+'.webp';btn.append(img);
    btn.onclick=()=>save(code);grid.append(btn);
   }
   grid.scrollTop=0;

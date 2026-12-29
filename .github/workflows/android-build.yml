@@ -39,6 +39,7 @@ jobs:
         run: python3 -m pip install Pillow==13.0.0
       - name: Web and package contract tests
         run: |
+          python3 tools/audit_icons.py
           node --test tests/web/*.test.mjs
           python3 -m unittest discover -s tools -p 'test_*.py'
       - name: Build and test

@@ -67,7 +67,7 @@
    const valid=/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(date||'');
    const estimate=!!(home&&valid&&home.month===date.slice(0,7)&&Number.isInteger(total)&&total>=0&&total<=home.days&&total<=Number(date.slice(-2))&&!(info.isSign&&total===0));
    const awards=home?Array.from({length:home.days},(_,i)=>home.awards?.[i]||{}).map((item,i)=>'<div class="reward '+(estimate&&i<total?'estimated':'')+'"><span class="reward-day">第 '+(i+1)+' 档奖励</span>'+rewardMarkup(a,r,item,i)+'<span>'+esc(item.name||'奖励名称未知')+'</span><b>× '+esc(item.count??'—')+'</b><small>'+(estimate&&i<total?'推算已领取':'领取状态未知')+'</small></div>').join(''):'<p>尚未取得本月官方奖励列表。</p>';
-   return '<details class="checkin-card checkin-history" data-rewards-key="'+esc(key)+'" '+(expandedRewards.get(key)?'open':'')+'><summary>'+esc(a.label||a.id)+' · '+esc(names[r.game])+' · '+esc(r.nickname||r.uid)+' · 本月累计签到 '+(Number.isInteger(total)?total:'—')+' 天 · '+esc(text(row))+' · 奖励明细</summary><p>角色 UID '+esc(r.uid)+' · '+esc(r.server||r.serverId)+' · '+(date?'官方日期 '+esc(date):'尚未查询')+'</p><p class="muted">依据本月累计签到数量推算奖励档位；不是官方自然日签到记录。'+(!estimate?'当前字段不足、跨月或矛盾，不作推算。':'')+'</p><p><label><input type="checkbox" data-auto-checkin="'+esc(key)+'" '+(row.enabled?'checked':'')+'>该角色自动签到</label></p><p>补签：'+esc(({confirmed:'服务端回读已确认',unconfirmed:'结果不确定，禁止自动重扣',submitting:'正在提交',blocked:'需本人验证',failed:'官方拒绝'}[row.resignState]||'尚未操作'))+'</p><div class="reward-grid">'+awards+'</div></details>';
+   return '<details class="checkin-card checkin-history" data-rewards-key="'+esc(key)+'" '+(expandedRewards.get(key)?'open':'')+'><summary>'+esc(a.label||a.id)+' · '+esc(names[r.game])+' · '+esc(r.nickname||r.uid)+' · 本月累计签到 '+(Number.isInteger(total)?total:'—')+' 天 · '+esc(text(row))+' · 奖励明细</summary><p>角色 UID '+esc(r.uid)+' · '+esc(r.server||r.serverId)+' · '+(date?'官方日期 '+esc(date):'尚未查询')+'</p><p class="muted">依据本月累计签到数量推算奖励档位；不是官方自然日签到记录。'+(!estimate?'当前字段不足、跨月或矛盾，不作推算。':'')+'</p><div class="mode-role"><strong>签到模式</strong>'+roleSwitch(r,key)+'</div><p>补签：'+esc(({confirmed:'服务端回读已确认',unconfirmed:'结果不确定，禁止自动重扣',submitting:'正在提交',blocked:'需本人验证',failed:'官方拒绝'}[row.resignState]||'尚未操作'))+'</p><div class="reward-grid">'+awards+'</div></details>';
   }).join('')||'<p>请先选择角色；零选择不会发起官方请求。</p>';
  }
  let modeQueue=Promise.resolve(),modePending=0;
@@ -82,47 +82,89 @@
   ledger=value;loaded=true;
  }
  const ownRoles=()=>roleRows().filter(x=>x.a.id===accountTarget);
+ // Shared markup. Only the quick dialog has a separate one-time sign-in selection.
+ function modeSwitch(attr,label,enabled=false,disabled=false){
+  return '<label class="mode-switch"><input type="checkbox" role="switch" aria-label="'+esc(label)+'" '+attr+
+   (enabled?' checked':'')+(disabled?' disabled':'')+'><i aria-hidden="true" class="mode-track"></i>'+
+   '<span class="mode-text">'+(enabled?'自动':'手动')+'</span></label>';
+ }
+ function roleModeRow({r,key},target=false){
+  const info='<span><strong>'+esc(names[r.game])+'</strong><small>'+esc(r.nickname||r.server||'—')+' · '+esc(r.uid)+'</small></span>';
+  const left=target?'<label class="mode-target"><input type="checkbox" data-checkin-target="'+esc(key)+'" checked>'+info+'</label>':
+   '<div class="mode-target">'+info+'</div>';
+  return '<div class="mode-role">'+left+roleSwitch(r,key)+'</div>';
+ }
+ function roleSwitch(r,key){
+  return modeSwitch('data-auto-checkin="'+esc(key)+'"',names[r.game]+' '+r.uid+' 自动签到',isAuto(key),!loaded||modePending>0);
+ }
+ let pendingModes=new Map();
+ const isAuto=key=>pendingModes.has(key)?pendingModes.get(key):!!rowFor(key).enabled;
+ function syncAllSwitch(el,count,total){
+  el.checked=loaded&&total>0&&count===total;
+  el.disabled=!loaded||modePending>0||!total;
+  el.parentElement.querySelector('.mode-text').textContent=!loaded?'读取中':el.checked?'自动':count?'部分自动':'手动';
+ }
+ function modeSummary(count,total){
+  return modePending?'正在保存签到模式…':!loaded?'正在读取本机设置…':'已开启自动签到 '+count+' / '+total+' · 切换即保存';
+ }
  function syncAccountModes(){
   if(!$('#accountCheckinDialog').open)return;
   const rows=ownRoles(),owned=new Set(rows.map(x=>x.key));
-  const count=rows.filter(x=>rowFor(x.key).enabled).length;
+  const count=rows.filter(x=>isAuto(x.key)).length;
   const locked=!loaded||modePending>0||!rows.length;
   const all=$('#accountModeAll');
-  all.checked=loaded&&count>0&&count===rows.length;
-  all.indeterminate=loaded&&count>0&&count<rows.length;
-  all.disabled=locked;
+  syncAllSwitch(all,count,rows.length);
   $('#checkinAccountTargets').querySelectorAll('[data-auto-checkin]').forEach(el=>{
    const key=el.dataset.autoCheckin;
    el.disabled=locked||!owned.has(key);
-   if(!modePending)el.checked=loaded&&!!rowFor(key).enabled;
+   el.checked=loaded&&isAuto(key);
    el.parentElement.querySelector(".mode-text").textContent=!loaded?'读取中':el.checked?'自动':'手动';
   });
-  $('#accountModeState').textContent=modePending?'正在保存签到模式…':!loaded?'正在读取本机设置…':'已开启自动签到 '+count+' / '+rows.length+' · 切换即保存';
+  $('#accountModeState').textContent=modeSummary(count,rows.length);
   $('#confirmAccountCheckin').disabled=!!modePending||inFlight||!rows.some(x=>checked().has(x.key));
  }
  function renderAuto(){
   syncAccountModes();
-
-  const rows=roleRows(),enabled=rows.filter(x=>rowFor(x.key).enabled).length;
-  const html='<label class="checkin-mode-all"><input type="checkbox" data-auto-checkin-all>全部自动签到</label><p class="muted">当前全部 '+rows.length+' 个角色；新增角色默认手动，与签到查询选择无关。</p>'+orderedAccounts().map(a=>'<fieldset><legend>'+esc(a.label||a.id)+'</legend>'+rows.filter(x=>x.a.id===a.id).map(({r,key})=>'<label class="checkin-mode-row"><input type="checkbox" data-auto-checkin="'+esc(key)+'" '+(rowFor(key).enabled?'checked':'')+'>'+esc(names[r.game])+' · '+esc(r.nickname||'—')+' · '+esc(r.server||r.serverId)+' · '+esc(r.uid)+'</label>').join('')+'</fieldset>').join('');
+  document.querySelectorAll('#checkinDetail [data-auto-checkin]').forEach(el=>{
+   el.disabled=!loaded||modePending>0;
+   el.checked=isAuto(el.dataset.autoCheckin);
+   el.parentElement.querySelector('.mode-text').textContent=el.checked?'自动':'手动';
+  });
+  const rows=roleRows(),enabled=rows.filter(x=>isAuto(x.key)).length;
+  const html='<div class="account-mode-heading"><strong>全部角色</strong>'+
+   modeSwitch('data-auto-checkin-all','全部角色自动签到')+'</div>'+
+   orderedAccounts().map(a=>{
+    const group=rows.filter(x=>x.a.id===a.id);
+    if(!group.length)return '';
+    return '<div class="mode-account"><strong>'+esc(a.label||'米游社')+' · 通行证 UID '+esc(a.id)+'</strong>'+
+     group.map(row=>roleModeRow(row)).join('')+'</div>';
+   }).join('')+'<p class="mode-summary" role="status">'+modeSummary(enabled,rows.length)+'</p>';
   for(const id of ['autoCheckinOptions','checkinModeOptions']){
    const box=$('#'+id);if(!box)continue;
    const focused=box.contains(document.activeElement)?document.activeElement.dataset.autoCheckin||'all':null;
    box.innerHTML=loaded?html:'正在读取本机签到设置…';
-   const all=box.querySelector('[data-auto-checkin-all]');if(all){all.checked=rows.length>0&&enabled===rows.length;all.indeterminate=enabled>0&&enabled<rows.length;}
+   const all=box.querySelector('[data-auto-checkin-all]');if(all)syncAllSwitch(all,enabled,rows.length);
    box.querySelectorAll('input').forEach(el=>{el.disabled=modePending>0||!rows.length;});
    if(focused)box.querySelectorAll('input').forEach(el=>{if((el.dataset.autoCheckin||'all')===focused)el.focus({preventScroll:true});});
   }
-  $('#autoCheckinCount').textContent='自动开启 '+enabled+' / '+rows.length+' 个角色；仅在刷新资源总览或签到明细时自动签到，不会自动补签。';
  }
  function updateMode(keys,enabled){
-  const frozen=[...new Set(keys)];if(!frozen.length)return;modePending++;revision++;renderAuto();
+  const frozen=[...new Set(keys)];
+  if(!loaded||modePending||!frozen.length){renderAuto();return;}
+  pendingModes=new Map(frozen.map(key=>[key,enabled]));
+  modePending++;revision++;renderAuto();
   let failed=false;
-  modeQueue=modeQueue.catch(()=>{}).then(async()=>{revision++;const result=await api('/api/checkin/preferences',{roleKeys:frozen,enabled});applyLedger(result);}).catch(e=>{failed=true;toast('签到模式未保存：'+e.message);}).finally(()=>{modePending--;paint();renderAuto();if(failed&&$('#accountCheckinDialog').open)$('#accountModeState').textContent='未能保存，已恢复之前的设置';});
+  modeQueue=modeQueue.catch(()=>{}).then(async()=>{
+   revision++;
+   applyLedger(await api('/api/checkin/preferences',{roleKeys:frozen,enabled}));
+  }).catch(e=>{failed=true;toast('签到模式未保存：'+e.message);}).finally(()=>{
+   modePending--;pendingModes.clear();paint();renderAuto();
+   if(failed)document.querySelectorAll('#accountModeState,.mode-summary').forEach(el=>{el.textContent='未能保存，已恢复之前的设置';});
+  });
   return modeQueue;
  }
  function pageTitle(){
-  const status=$('#autoCheckinStatus');if(page==='resources')$('#resourcePage').append(status);else $('#checkinPage').before(status);
+  const status=$('#autoCheckinStatus');if(page!=='checkin')$('#resourcePage').append(status);else $('#checkinPage').before(status);
   const nav=document.querySelector('[data-page="'+page+'"]'),title=$('#pageTitle');if(!nav||!title)return;
   const icon=nav.querySelector('svg')?.cloneNode(true)||document.createElement('span');if(!nav.querySelector('svg'))icon.textContent='✓';icon.setAttribute('aria-hidden','true');
   const label=document.createElement('span');label.textContent=nav.querySelector('span')?.textContent|| (page==='checkin'?'签到明细':'资源总览');title.replaceChildren(icon,label);title.setAttribute('aria-label',label.textContent);
@@ -240,21 +282,17 @@
  },openAccount:async id=>{
   accountTarget=id;const a=state.accounts.find(x=>x.id===id);if(!a)return;
   $('#checkinAccountName').textContent=(a.label||'米游社')+' · 通行证 UID '+a.id;
-  $('#checkinAccountTargets').innerHTML=ownRoles().map(({r,key})=>
-   '<div class="mode-role"><label class="mode-target"><input type="checkbox" data-checkin-target="'+esc(key)+'" checked>'+
-   '<span><strong>'+esc(names[r.game])+'</strong><small>'+esc(r.nickname||r.server)+' · '+esc(r.uid)+'</small></span></label>'+
-   '<label class="mode-switch"><input type="checkbox" role="switch" aria-label="'+esc(names[r.game]+' '+r.uid+' 自动签到')+'" data-auto-checkin="'+esc(key)+'" disabled><i aria-hidden="true" class="mode-track"></i><span class="mode-text">读取中</span></label></div>').join('');
+  $('#checkinAccountTargets').innerHTML=ownRoles().map(row=>roleModeRow(row,true)).join('');
   $('#checkinAccountResults').replaceChildren();
   $('#accountCheckinDialog').showModal();syncAccountModes();
   await read().catch(()=>{$('#accountModeState').textContent='读取失败，请关闭后重试';});
  }};
  document.addEventListener('click',e=>{
-  const nav=e.target.closest('[data-page]');if(nav?.dataset.page==='wishes'){
-   if(narrow.matches)setDrawer(false,true);
-   window.HoYoPlatform.request('/api/wishes/open',{}).catch(e=>toast(e.message));
-   return;
-  }
-  if(nav){page=nav.dataset.page;pageTitle();$('#resourcePage').hidden=page!=='resources';$('#checkinPage').hidden=page!=='checkin';document.querySelectorAll('[data-page]').forEach(b=>b.setAttribute('aria-current',b===nav?'page':'false'));discardQuote();if(narrow.matches)setDrawer(false,true);if(page==='checkin'){detail();read().catch(e=>toast(e.message));}return;}
+  const nav=e.target.closest('[data-page]');
+  if(nav){
+   const next=nav.dataset.page;
+   if(next==='wishes' || page==='wishes')window.WishUI.navigate(next,page);
+   page=nav.dataset.page;pageTitle();$('#resourcePage').hidden=page!=='resources';$('#checkinPage').hidden=page!=='checkin';document.querySelectorAll('[data-page]').forEach(b=>b.setAttribute('aria-current',b===nav?'page':'false'));discardQuote();if(narrow.matches)setDrawer(false,true);if(page==='checkin'){detail();read().catch(e=>toast(e.message));}return;}
   const collapse=e.target.closest('[data-checkin-collapse]');if(collapse){const id=collapse.dataset.checkinCollapse;expandedAccounts.set(id,expandedAccounts.get(id)===false);paint();}
   if(e.target.closest('[data-checkin-clear]'))selectKeys([]);
   const only=e.target.closest('[data-checkin-only]');if(only)selectKeys([only.dataset.checkinOnly]);

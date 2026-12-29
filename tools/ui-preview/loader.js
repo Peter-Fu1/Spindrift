@@ -19,7 +19,7 @@
    const response=await fetch(new URL('index.html',root),{cache:'no-store',credentials:'omit'});
    if(!response.ok)throw Error('index.html HTTP '+response.status);
    const doc=new DOMParser().parseFromString(await response.text(),'text/html');
-   const scripts=[...doc.querySelectorAll('script')],known=new Set(['resource-estimate.js','ui-model.js','platform-adapter.js','app.js','checkin-ui.js','sms-ui.js']);
+   const scripts=[...doc.querySelectorAll('script')],known=new Set(['resource-estimate.js','ui-model.js','platform-adapter.js','app.js','checkin-ui.js','sms-ui.js','wishes.js']);
    let replaced=0;
    for(const script of scripts){
     const src=script.getAttribute('src');
@@ -34,8 +34,12 @@
    doc.querySelectorAll('base').forEach(x=>x.remove());
    const base=doc.createElement('base');base.href=root.href;doc.head.prepend(base);
    const csp=doc.createElement('meta');csp.httpEquiv='Content-Security-Policy';
-   csp.content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; media-src 'none'; object-src 'none'; worker-src 'none'; base-uri 'self'; form-action 'none'";doc.head.prepend(csp);
+   csp.content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; frame-src 'none'; media-src 'none'; object-src 'none'; worker-src 'none'; base-uri 'self'; form-action 'none'";doc.head.prepend(csp);
    doc.documentElement.dataset.previewScenario=scenario.value;
+   const mock=doc.createElement('script');mock.src='../tools/ui-preview/wishes.js';
+   doc.querySelector('script[src="wishes.js"]').before(mock);
+   doc.documentElement.dataset.wishCopy=JSON.stringify(await (await fetch(new URL('../app/src/main/assets/wish-text.json',root),{cache:'no-store'})).json());
+   if(new URL(location.href).searchParams.get('page')==='wishes')doc.documentElement.dataset.wishPreview='1';
    if(run!==generation)return;
    document.documentElement.dataset.preview='active';frame.srcdoc='<!doctype html>\n'+doc.documentElement.outerHTML;
    status.textContent='本地虚拟预览已启用 · '+scenario.selectedOptions[0].text+' · '+w+' × '+h+' CSS px（窗口不足时宽度受限）';

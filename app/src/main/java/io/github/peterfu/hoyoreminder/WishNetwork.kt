@@ -17,6 +17,48 @@ internal fun InputStream.wishText(limit:Int):String {
     }
     return out.toString("UTF-8")
 }
+internal val Game.logPath get()=when(this){
+    Game.GENSHIN->"/gacha_info/api/getGachaLog"
+    Game.STARRAIL->"/common/hkrpg_gacha_record/api/getGachaLog"
+    Game.ZENLESS->"/common/gacha_record/api/getGachaLog"
+}
+private fun Game.logHost(overseas:Boolean)="public-operation-"+code+if(overseas)"-sg.hoyoverse.com" else ".mihoyo.com"
+
+internal class WishLink private constructor(val game:Game,val endpoint:Uri){
+    companion object {
+        fun parse(uri:Uri):WishLink {
+            ensureWish(uri.scheme=="https" && uri.userInfo==null && uri.port==-1 && uri.encodedAuthority==uri.host &&
+                uri.toString().length<16384,"请使用完整的官方 HTTPS 历史链接")
+            val path=uri.path.orEmpty()
+            val game=Game.entries.firstOrNull{g->
+                val event=when(g){
+                    Game.GENSHIN->"e20190909gacha"
+                    Game.STARRAIL->"e20211215gacha"
+                    Game.ZENLESS->"e20230424gacha"
+                }
+                (uri.host in setOf(g.logHost(false),g.logHost(true)) && (path==g.logPath||path==g.pathFor("21"))) ||
+                    (uri.host in setOf("webstatic.mihoyo.com","webstatic.miyoushe.com","gs.hoyoverse.com","webstatic-sea.hoyoverse.com") &&
+                    path.split('/').contains(event))
+            }?:throw WishError("未识别到原神、星穹铁道或绝区零的官方历史链接")
+            val overseas=uri.host!!.endsWith(".hoyoverse.com")
+            val biz=game.code+if(overseas)"_global" else "_cn"
+            ensureWish(uri.getQueryParameter("game_biz")?.let{it==biz}!=false,"链接游戏或区服不一致")
+            val key=uri.getQueryParameters("authkey").singleOrNull().orEmpty()
+            ensureWish(key.isNotBlank(),"链接缺少有效的历史记录授权")
+            val base=Uri.Builder().scheme("https").authority(game.logHost(overseas)).path(game.logPath)
+                .appendQueryParameter("authkey",key)
+                .appendQueryParameter("auth_appid",uri.getQueryParameter("auth_appid")?:"webview_gacha")
+                .appendQueryParameter("authkey_ver",uri.getQueryParameter("authkey_ver")?:"1")
+                .appendQueryParameter("sign_type",uri.getQueryParameter("sign_type")?:"2")
+                .appendQueryParameter("game_biz",biz).appendQueryParameter("lang","zh-cn")
+            for(field in listOf("region","gacha_id","game_version","platform_type","auth_provider","device_type"))
+                uri.getQueryParameter(field)?.let{base.appendQueryParameter(field,it)}
+            return WishLink(game,base.build())
+        }
+    }
+    override fun toString()=game.title
+}
+
 internal class WishNetwork(private val progress:(String)->Unit) {
     private fun request(url:String,headers:Map<String,String> = emptyMap(),body:JSONObject?=null):String {
         if(Thread.interrupted())throw InterruptedException()
@@ -38,11 +80,22 @@ internal class WishNetwork(private val progress:(String)->Unit) {
             return c.inputStream.use{it.wishText(2048*1024)}
         }finally{c.disconnect()}
     }
-    fun dictionary(store:WishStore,previous:String,save:(String)->Unit):String {
+    fun dictionary(store:WishStore,game:Game,previous:String,save:(String)->Unit):String {
+        if(game!=Game.GENSHIN){
+            val catalog=downloadCatalog(game){path->
+                progress("检查物品字典 · "+path.substringAfterLast("/"))
+                request("https://raw.githubusercontent.com/"+path)
+            }
+            val version=Protocol.md5(catalog.toString())
+            if(version==previous)return "字典与本次下载一致 · "+catalog.length()+" 项"
+            val result=store.merge(emptyList(),catalog,game)
+            save(version)
+            return "已校验 "+catalog.length()+" 项 · "+result
+        }
         val url="https://api.uigf.org/dict/genshin/"
         val md5=JSONObject(request(url+"md5.json")).getString("chs").lowercase()
         ensureWish(md5.matches(Regex("[0-9a-f]{32}")),"字典版本信息无效")
-        if(md5==previous)return "物品字典已是最新版本"
+        if(md5==previous)return "物品字典与服务器版本一致"
         val text=request(url+"chs.json")
         ensureWish(Protocol.md5(text)==md5,"字典校验失败，继续使用本地版本")
         val result=store.merge(emptyList(),JSONObject(text))
@@ -56,7 +109,6 @@ internal class WishNetwork(private val progress:(String)->Unit) {
         return json.getJSONObject("data")
     }
     private val cn="public-operation-hk4e.mihoyo.com"
-    private val global="public-operation-hk4e-sg.hoyoverse.com"
     fun authorize(account:Account,role:Role):Uri {
         val secret=account.secret?:throw WishError("登录已失效")
         ensureWish(role.game==Game.GENSHIN && Role.valid(role.game,role.uid,role.server) &&
@@ -81,33 +133,70 @@ internal class WishNetwork(private val progress:(String)->Unit) {
             .appendQueryParameter("authkey_ver",key.optInt("authkey_ver",1).toString())
             .appendQueryParameter("sign_type",key.optInt("sign_type",2).toString()).build()
     }
-    fun fetch(uri:Uri,store:WishStore,expected:String?,all:Boolean):List<Pull> {
-        val host=when(uri.host){
-            cn,"webstatic.mihoyo.com","webstatic.miyoushe.com"->cn
-            global,"gs.hoyoverse.com","webstatic-sea.hoyoverse.com"->global
-            else->throw WishError("请使用原神官方祈愿历史链接")
+    fun byRole(account:Account,role:Role,store:WishStore,all:Boolean):List<Pull>{
+        ensureWish(account.metadata.optString("auth")=="authenticated" && account.secret!=null &&
+            account.metadata.getJSONArray("roles").objects().any{Role.fromSaved(it).key()==role.key()},"请重新登录该角色所属账号")
+        return when(role.game){
+            Game.GENSHIN->fetch(WishLink.parse(authorize(account,role)),store,role.uid,all)
+            Game.ZENLESS->signals(account,role,store,all)
+            Game.STARRAIL->throw WishError("星铁需要游戏内跃迁历史 URL，或导入 UIGF / SRGF")
         }
-        ensureWish(uri.scheme=="https" && uri.userInfo==null && uri.port==-1 && uri.toString().length<16384 &&
-            (uri.path?.contains("e20190909gacha")==true||uri.path=="/gacha_info/api/getGachaLog"),"祈愿链接格式不正确")
-        val key=uri.getQueryParameter("authkey").orEmpty()
-        ensureWish(key.isNotBlank(),"链接缺少祈愿授权信息")
-        val base=Uri.Builder().scheme("https").authority(host).path("/gacha_info/api/getGachaLog")
-            .appendQueryParameter("authkey",key).appendQueryParameter("auth_appid","webview_gacha")
-            .appendQueryParameter("authkey_ver",uri.getQueryParameter("authkey_ver")?:"1")
-            .appendQueryParameter("sign_type",uri.getQueryParameter("sign_type")?:"2")
-            .appendQueryParameter("game_biz",if(host==cn)"hk4e_cn" else "hk4e_global")
-            .appendQueryParameter("lang","zh-cn")
-        uri.getQueryParameter("region")?.let{base.appendQueryParameter("region",it)}
+    }
+    private fun signals(account:Account,role:Role,store:WishStore,all:Boolean):List<Pull>{
+        val secret=account.secret?:throw WishError("登录已失效")
+        ensureWish(ApiClient.verifiedCookies(secret.getJSONObject("cookies"))==account.id,"账号已变更")
+        val api=ApiClient(HttpTransport())
+        val seen=if(all)emptySet() else store.load(role.uid,role.game).map{it.id}.toHashSet()
+        val result=ArrayList<Pull>()
+        for((pool,label) in role.game.pools){
+            var end=""
+            var page=1
+            while(true){
+                ensureWish(page<=1000,"分页数超限，未写入")
+                progress("$label · 第 $page 页 · 已获取 ${result.size} 抽")
+                val query="uid=${role.uid}&region=${role.server}&gacha_type=$pool"+if(end.isEmpty())"" else "&end_id=$end"
+                val d=data(request("https://api-takumi-record.mihoyo.com/event/game_record_zzz/api/zzz/gacha_record?$query",
+                    api.headers(secret,query,record=true)))
+                val items=d.getJSONArray("gacha_item_list")
+                if(items.length()==0)break
+                var overlap=false
+                for(i in 0 until items.length()){
+                    val item=items.getJSONObject(i)
+                    val date=item.getJSONObject("date")
+                    val time=java.time.LocalDateTime.of(date.getInt("year"),date.getInt("month"),date.getInt("day"),
+                        date.getInt("hour"),date.getInt("minute"),date.getInt("second"))
+                    val rank=when(item.getString("rarity").uppercase()){
+                        "S"->"4";"A"->"3";"B"->"2";else->""
+                    }
+                    val row=item.put("gacha_type",pool).put("rank_type",rank).put("name",item.optString("item_name"))
+                        .put("time",time.format(java.time.format.DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss")))
+                    val p=WishCodec.read(row,role.uid,8,game=role.game)
+                    result+=p
+                    if(p.id in seen)overlap=true
+                }
+                if(overlap||!d.getBoolean("has_more"))break
+                val next=result.last().id
+                ensureWish(end.isEmpty()||next.toBigInteger()<end.toBigInteger(),"分页未推进，已停止")
+                end=next
+                page++
+                Thread.sleep(350)
+            }
+        }
+        return result
+    }
+    fun fetch(link:WishLink,store:WishStore,expected:String?,all:Boolean):List<Pull> {
+        val game=link.game
+        val field=if(game==Game.ZENLESS)"real_gacha_type" else "gacha_type"
         var uid=expected
         var seen:Set<String>?=null
         val pulls=ArrayList<Pull>()
-        for((pool,label) in wishPools){
+        for((pool,label) in game.pools){
             var end="0"
             var page=1
             while(true){
                 ensureWish(page<=1000,"分页数超限，未写入")
                 progress("$label · 第 $page 页 · 已获取 ${pulls.size} 抽")
-                val url=base.build().buildUpon().appendQueryParameter("gacha_type",pool)
+                val url=link.endpoint.buildUpon().path(game.pathFor(pool)).appendQueryParameter(field,pool)
                     .appendQueryParameter("page",page.toString()).appendQueryParameter("size","20")
                     .appendQueryParameter("end_id",end).build()
                 val d=data(request(url.toString()))
@@ -119,8 +208,8 @@ internal class WishNetwork(private val progress:(String)->Unit) {
                     val owner=row.getString("uid")
                     if(uid==null)uid=owner
                     ensureWish(owner==uid,"返回角色与所选 UID 不符，已停止")
-                    if(seen==null)seen=if(all)emptySet() else store.load(owner).map{it.id}.toHashSet()
-                    val p=WishCodec.read(row,owner,d.optInt("region_time_zone",zoneFor(owner)))
+                    if(seen==null)seen=if(all)emptySet() else store.load(owner,game).map{it.id}.toHashSet()
+                    val p=WishCodec.read(row,owner,d.optInt("region_time_zone",zoneFor(owner,game)),game=game)
                     ensureWish(p.group==pool,"返回卡池不匹配")
                     pulls+=p
                     if(p.id in seen)overlap=true
@@ -150,3 +239,35 @@ internal fun attachWishGrant(cookies:JSONObject,headers:Map<String,List<String>>
     val token=issued.filter{it.name=="stoken"}.map{it.value}.distinct().singleOrNull()?:return
     if(token.length in 1..8192 && token.none{it<=' '||it in ";,"})cookies.put("_wishGrant",token)
 }
+
+
+internal fun downloadCatalog(game:Game,fetch:(String)->String):JSONObject{
+    val out=JSONObject()
+    val sr=game==Game.STARRAIL
+    val kinds=if(sr)mapOf("characters" to "角色","light_cones" to "光锥")
+        else mapOf("Partner" to "代理人","Weapon" to "音擎","Bangboo" to "邦布")
+    for((part,kind) in kinds){
+        val path=if(sr)"Mar-7th/StarRailRes/master/index_new/cn/$part.json"
+            else "ZZZure/ZZZ-Plugin/main/resources/map/${part}Id2Data.json"
+        val source=JSONObject(fetch(path))
+        val before=out.length()
+        for(id in source.keys()){
+            val v=source.getJSONObject(id)
+            val name=v.getString(when(part){"Weapon"->"Name";"Bangboo"->"CHS";else->"name"}).trim()
+            if(name=="{NICKNAME}"||part=="Partner"&&v.optString("Rarity").isBlank())continue
+            val rank=when{
+                sr->v.getInt("rarity")
+                part=="Bangboo"->v.getInt("rank")
+                else->when(v.getString("Rarity")){"S"->4;"A"->3;"B"->2;else->0}
+            }
+            ensureWish(id.matches(Regex("[1-9][0-9]{3,8}"))&&!out.has(id)&&name.length in 1..120 &&
+                rank in (if(sr)3..5 else 2..4),"物品字典格式无效，保留本地版本")
+            out.put(id,org.json.JSONArray().put(name).put(rank.toString()).put(kind))
+        }
+        ensureWish(out.length()>before,"未取得完整的物品分类")
+    }
+    return out
+}
+
+internal fun Game.pathFor(pool:String)=if(this==Game.STARRAIL&&pool in setOf("21","22"))
+    logPath.replace("/getGachaLog","/getLdGachaLog") else logPath

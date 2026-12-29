@@ -11,6 +11,16 @@
       "sourceRevision": "e7adc374ab73fcaea688b8178c40597d6c271663",
       "date": "2026-11-12T14:12:32.076733+00:00",
       "status": "released"
+    },
+    {
+      "applicationId": "io.github.peterfu.hoyoreminder",
+      "versionName": "1.1.0",
+      "versionCode": 21,
+      "certificateSha256": "9b4b7d26608e9751d73ec6147e7a4c3690f97c529b4dc5f7a95cf530ae563774",
+      "apkSha256": "c2ca7b587a91bfbb1a982ce3b935749adacd6200742f280cea5e1aef7af3b1b7",
+      "sourceRevision": "09c1fbc97be3c132fd1e35f4cd2cb30ed764951b",
+      "date": "2026-12-27T20:13:38.555330+00:00",
+      "status": "released"
     }
   ]
 }

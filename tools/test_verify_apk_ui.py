@@ -32,10 +32,12 @@ class VerifyApkUiTest(unittest.TestCase):
     def test_current_sources_pass_without_android_sdk(self):
         result = verify_apk(self.apk(), self.root)
         self.assertTrue(result['passed'])
-        self.assertEqual(len(result['files']), 11)
+        self.assertEqual(len(result['files']), 13)
+        self.assertIn('wishes.js', UI_FILES)
+        self.assertIn('wishes.css', UI_FILES)
 
     def test_stale_index_or_script_fails_even_if_apk_exists(self):
-        for name in ['index.html', 'app.js']:
+        for name in ['index.html', 'app.js', 'wishes.js', 'wishes.css']:
             with self.subTest(file=name):
                 result = verify_apk(self.apk({name: b'old UI wording'}), self.root)
                 self.assertFalse(result['passed'])
@@ -68,7 +70,7 @@ class VerifyApkUiTest(unittest.TestCase):
         self.assertEqual(code, 0)
         value = json.loads(report.read_text(encoding='utf-8'))
         self.assertTrue(value['passed'])
-        self.assertEqual(len(value['apks'][0]['files']), 11)
+        self.assertEqual(len(value['apks'][0]['files']), len(UI_FILES))
 
     def test_windows_crlf_checkout_matches_cloud_lf_without_hiding_text_changes(self):
         (self.root / 'web/index.html').write_bytes(b'UI line one\r\nUI line two\r\n')
