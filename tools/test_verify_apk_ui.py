@@ -18,6 +18,10 @@ class VerifyApkUiTest(unittest.TestCase):
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text('synthetic UI text: ' + name, encoding='utf-8')
 
+        self.wish_text = self.root / 'app/src/main/assets/wish-text.json'
+        self.wish_text.parent.mkdir(parents=True, exist_ok=True)
+        self.wish_text.write_bytes(b'{"note":"line one\\nline two"}\r\n')
+
     def apk(self, changes=None, missing=None, extra=None):
         file = self.root / 'fixture.apk'
         with zipfile.ZipFile(file, 'w') as archive:
@@ -25,6 +29,9 @@ class VerifyApkUiTest(unittest.TestCase):
                 if name == missing:
                     continue
                 archive.writestr('assets/web/' + name, (changes or {}).get(name, (self.root / 'web' / name).read_bytes()))
+            if missing != 'assets/wish-text.json':
+                archive.writestr('assets/wish-text.json',
+                                 (changes or {}).get('assets/wish-text.json', self.wish_text.read_bytes()))
             if extra:
                 archive.writestr('assets/web/' + extra, b'development fixture')
         return file
@@ -42,6 +49,30 @@ class VerifyApkUiTest(unittest.TestCase):
                 result = verify_apk(self.apk({name: b'old UI wording'}), self.root)
                 self.assertFalse(result['passed'])
                 self.assertIn({'kind': 'asset_mismatch', 'file': name}, result['errors'])
+
+    def test_wish_text_requires_matching_android_asset(self):
+        name = 'assets/wish-text.json'
+        for fixture, kind in [({'missing': name}, 'asset_missing'),
+                              ({'changes': {name: b'{"note":"old"}'}}, 'asset_mismatch')]:
+            with self.subTest(kind=kind):
+                result = verify_apk(self.apk(**fixture), self.root)
+                self.assertFalse(result['passed'])
+                self.assertIn({'kind': kind, 'file': name}, result['errors'])
+
+    def test_wish_text_accepts_only_line_ending_normalization(self):
+        lf = self.wish_text.read_bytes().replace(b'\r\n', b'\n')
+        result = verify_apk(self.apk({'assets/wish-text.json': lf}), self.root)
+        self.assertTrue(result['passed'])
+        self.assertFalse(result['wishText']['rawMatches'])
+        self.assertEqual(result['wishText']['normalizedSourceSha256'], result['wishText']['apkSha256'])
+
+    def test_duplicate_wish_text_fails(self):
+        apk = self.apk()
+        with zipfile.ZipFile(apk, 'a') as archive, self.assertWarns(UserWarning):
+            archive.writestr('assets/wish-text.json', self.wish_text.read_bytes())
+        result = verify_apk(apk, self.root)
+        self.assertFalse(result['passed'])
+        self.assertIn({'kind': 'duplicate_asset', 'file': 'assets/wish-text.json'}, result['errors'])
 
     def test_missing_ui_file_fails(self):
         result = verify_apk(self.apk(missing='checkin-ui.js'), self.root)

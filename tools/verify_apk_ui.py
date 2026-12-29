@@ -21,6 +21,23 @@ def canonical_text(value):
     # Windows checkout may use CRLF, while Actions checks out LF. No other text is altered.
     return value.replace(b'\r\n', b'\n')
 
+def compare_asset(archive, source, target, name, errors):
+    if not source.is_file():
+        errors.append({'kind': 'source_missing', 'file': name})
+        return None
+    if target not in archive.namelist():
+        errors.append({'kind': 'asset_missing', 'file': name})
+        return None
+    original, packaged = source.read_bytes(), archive.read(target)
+    matches = canonical_text(original) == canonical_text(packaged)
+    if not matches:
+        errors.append({'kind': 'asset_mismatch', 'file': name})
+    return {'file': name, 'matches': matches, 'rawMatches': original == packaged,
+            'sourceSha256': digest(original), 'apkSha256': digest(packaged),
+            'normalizedSourceSha256': digest(canonical_text(original)),
+            'normalizedApkSha256': digest(canonical_text(packaged))}
+
+
 def verify_apk(apk, source_root):
     apk, source_root = Path(apk), Path(source_root)
     result = {'apk': str(apk), 'passed': False, 'files': [], 'errors': []}
@@ -33,22 +50,17 @@ def verify_apk(apk, source_root):
             if len(names) != len(set(names)):
                 result['errors'].append({'kind': 'duplicate_asset'})
             for name in UI_FILES:
-                target = 'assets/web/' + name
-                source = source_root / 'web' / name
-                if not source.is_file():
-                    result['errors'].append({'kind': 'source_missing', 'file': name})
-                    continue
-                if target not in names:
-                    result['errors'].append({'kind': 'asset_missing', 'file': name})
-                    continue
-                original, packaged = source.read_bytes(), archive.read(target)
-                matches = canonical_text(original) == canonical_text(packaged)
-                result['files'].append({'file': name, 'matches': matches,
-                                        'rawMatches': original == packaged, 'sourceSha256': digest(original), 'apkSha256': digest(packaged),
-                                        'normalizedSourceSha256': digest(canonical_text(original)),
-                                        'normalizedApkSha256': digest(canonical_text(packaged))})
-                if not matches:
-                    result['errors'].append({'kind': 'asset_mismatch', 'file': name})
+                row = compare_asset(archive, source_root / 'web' / name,
+                                    'assets/web/' + name, name, result['errors'])
+                if row is not None:
+                    result['files'].append(row)
+
+            # This Android asset is packaged outside the WebView directory.
+            target = 'assets/wish-text.json'
+            if archive.namelist().count(target) > 1:
+                result['errors'].append({'kind': 'duplicate_asset', 'file': target})
+            result['wishText'] = compare_asset(archive, source_root / 'app/src/main' / target,
+                                               target, target, result['errors'])
     except (OSError, zipfile.BadZipFile, KeyError):
         result['errors'].append({'kind': 'apk_unreadable'})
     result['passed'] = not result['errors'] and len(result['files']) == len(UI_FILES)
